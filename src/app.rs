@@ -67,10 +67,8 @@ impl PreviewCache {
         self.load_file(selection, workspace, assets);
     }
 
+    /// Always replace diff content — diff can change for the same path after stage/unstage.
     pub fn load_diff(&mut self, ws_path: &WsPath, diff_text: &str) {
-        if Some(ws_path) == self.cached_for.as_ref() && self.cached_mode == PreviewMode::Diff {
-            return;
-        }
         let lines: Vec<Line<'static>> = diff_text
             .lines()
             .map(|line| {
@@ -150,6 +148,8 @@ impl PreviewCache {
 /// Git panel state — navigation within the staged/unstaged lists.
 pub struct GitPanelState {
     pub selected: usize,
+    /// Path-based selection identity — survives snapshot refreshes.
+    pub selected_path: Option<String>,
     pub commit_message: String,
     pub input_focused: bool,
     pub scroll_offset: usize,
@@ -159,10 +159,29 @@ impl GitPanelState {
     pub fn new() -> Self {
         Self {
             selected: 0,
+            selected_path: None,
             commit_message: String::new(),
             input_focused: false,
             scroll_offset: 0,
         }
+    }
+
+    /// After snapshot refresh, rebind selected index to the stored path.
+    /// Clamps if the path disappeared.
+    pub fn rebind_selection(&mut self, entries: &[GitPanelEntry]) {
+        if let Some(ref path) = self.selected_path {
+            if let Some(idx) = entries.iter().position(|e| &e.path == path) {
+                self.selected = idx;
+                return;
+            }
+        }
+        // Path gone or never set — clamp
+        if !entries.is_empty() {
+            self.selected = self.selected.min(entries.len() - 1);
+        } else {
+            self.selected = 0;
+        }
+        self.selected_path = entries.get(self.selected).map(|e| e.path.clone());
     }
 }
 
@@ -225,6 +244,9 @@ impl App {
         if let Workspace::GitRepo { ref repo, .. } = self.workspace {
             self.snapshot = git::load_snapshot(repo).ok();
         }
+        // Rebind git panel selection to path after refresh
+        let entries = self.git_entries();
+        self.git_panel.rebind_selection(&entries);
     }
 
     /// Get the combined git entry list: staged first, then unstaged.
@@ -347,6 +369,7 @@ impl App {
         let entries = self.git_entries();
         if index < entries.len() {
             self.git_panel.selected = index;
+            self.git_panel.selected_path = Some(entries[index].path.clone());
             self.sync_git_preview();
         }
     }
@@ -419,6 +442,8 @@ impl App {
                     KeyCode::Up => {
                         if self.git_panel.selected > 0 {
                             self.git_panel.selected -= 1;
+                            let entries = self.git_entries();
+                            self.git_panel.selected_path = entries.get(self.git_panel.selected).map(|e| e.path.clone());
                             self.sync_git_preview();
                         }
                     }
@@ -426,6 +451,8 @@ impl App {
                         let len = self.git_entries().len();
                         if self.git_panel.selected + 1 < len {
                             self.git_panel.selected += 1;
+                            let entries = self.git_entries();
+                            self.git_panel.selected_path = entries.get(self.git_panel.selected).map(|e| e.path.clone());
                             self.sync_git_preview();
                         }
                     }
@@ -472,15 +499,26 @@ impl App {
             }
             MouseEventKind::ScrollUp => {
                 match self.hit_map.hit_pane(mouse.column, mouse.row) {
-                    Some(Pane::Sidebar) => { self.file_tree.scroll_viewport_up(3); }
+                    Some(Pane::Sidebar) => match self.active_tab {
+                        SidebarTab::Explorer => { self.file_tree.scroll_viewport_up(3); }
+                        SidebarTab::Git => {
+                            self.git_panel.scroll_offset = self.git_panel.scroll_offset.saturating_sub(3);
+                        }
+                    },
                     _ => { self.preview.scroll_up(3); }
                 }
             }
             MouseEventKind::ScrollDown => {
                 match self.hit_map.hit_pane(mouse.column, mouse.row) {
-                    Some(Pane::Sidebar) => {
-                        self.file_tree.scroll_viewport_down(3, self.sidebar_viewport_height);
-                    }
+                    Some(Pane::Sidebar) => match self.active_tab {
+                        SidebarTab::Explorer => {
+                            self.file_tree.scroll_viewport_down(3, self.sidebar_viewport_height);
+                        }
+                        SidebarTab::Git => {
+                            let max = self.git_entries().len().saturating_sub(self.sidebar_viewport_height);
+                            self.git_panel.scroll_offset = (self.git_panel.scroll_offset + 3).min(max);
+                        }
+                    },
                     _ => { self.preview.scroll_down(3, vh); }
                 }
             }

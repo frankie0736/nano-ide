@@ -82,9 +82,20 @@ pub fn stage_file(repo: &Repository, path: &str) -> anyhow::Result<()> {
 }
 
 /// Unstage a file by repo-relative path.
+/// Handles unborn repos (no HEAD) by removing the entry from the index directly.
 pub fn unstage_file(repo: &Repository, path: &str) -> anyhow::Result<()> {
-    let head = repo.head()?.peel_to_tree()?;
-    repo.reset_default(Some(head.as_object()), [path])?;
+    match repo.head() {
+        Ok(head_ref) => {
+            let tree = head_ref.peel_to_tree()?;
+            repo.reset_default(Some(tree.as_object()), [path])?;
+        }
+        Err(_) => {
+            // Unborn repo: no HEAD, so just remove from index
+            let mut index = repo.index()?;
+            index.remove_path(Path::new(path))?;
+            index.write()?;
+        }
+    }
     Ok(())
 }
 
