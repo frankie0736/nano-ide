@@ -11,7 +11,7 @@ categories = ["command-line-utilities", "development-tools"]
 [dependencies]
 ratatui = "0.29"
 crossterm = "0.28"
-git2 = "0.19"
+git2 = { version = "0.19", features = ["vendored-openssl"] }
 ignore = "0.4"
 anyhow = "1"
 syntect = { version = "5.2", default-features = false, features = ["default-syntaxes", "default-themes", "parsing", "regex-fancy"] }
