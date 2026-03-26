@@ -190,6 +190,15 @@ impl FileTree {
         let max = self.flat.len().saturating_sub(viewport_height);
         self.scroll_offset = (self.scroll_offset + lines).min(max);
     }
+
+    /// Clamp scroll_offset to a valid range for the given viewport height.
+    /// Call after viewport height changes (e.g. terminal resize).
+    pub fn clamp_viewport(&mut self, viewport_height: usize) {
+        let max = self.flat.len().saturating_sub(viewport_height);
+        if self.scroll_offset > max {
+            self.scroll_offset = max;
+        }
+    }
 }
 
 #[cfg(test)]
