@@ -1,4 +1,5 @@
 use ratatui::text::Line;
+use std::time::SystemTime;
 
 use crate::files;
 use crate::highlight::HighlightAssets;
@@ -19,6 +20,7 @@ pub struct DiffRow {
 pub struct PreviewCache {
     cached_for: Option<WsPath>,
     cached_mode: PreviewMode,
+    cached_mtime: Option<SystemTime>,
     pub lines: Vec<Line<'static>>,
     pub diff_rows: Vec<DiffRow>,
     pub scroll: usize,
@@ -30,6 +32,7 @@ impl PreviewCache {
         Self {
             cached_for: None,
             cached_mode: PreviewMode::FileContent,
+            cached_mtime: None,
             lines: Vec::new(),
             diff_rows: Vec::new(),
             scroll: 0,
@@ -137,6 +140,7 @@ impl PreviewCache {
                         self.total_lines = self.lines.len();
                         self.cached_for = Some(ws_path.clone());
                         self.cached_mode = PreviewMode::FileContent;
+                        self.cached_mtime = std::fs::metadata(&abs).and_then(|m| m.modified()).ok();
                         self.scroll = 0;
                     }
                     Err(e) => {
@@ -172,5 +176,19 @@ impl PreviewCache {
 
     pub fn is_diff(&self) -> bool {
         self.cached_mode == PreviewMode::Diff
+    }
+
+    /// Check if the cached file has been modified on disk. If so, invalidate.
+    pub fn check_file_changed(&mut self, workspace: &Workspace) {
+        if self.cached_mode != PreviewMode::FileContent {
+            return;
+        }
+        if let Some(ref ws_path) = self.cached_for {
+            let abs = ws_path.to_absolute(workspace.root());
+            let current_mtime = std::fs::metadata(&abs).and_then(|m| m.modified()).ok();
+            if current_mtime != self.cached_mtime {
+                self.cached_for = None; // invalidate — next update will reload
+            }
+        }
     }
 }

@@ -161,6 +161,11 @@ impl FileTree {
         })
     }
 
+    /// Get the raw ws_path string of the currently selected entry (file or dir).
+    pub fn selected_ws_path_raw(&self) -> Option<&str> {
+        self.flat.get(self.selected).map(|e| e.ws_path.as_str())
+    }
+
     /// Ensure selected item is visible within the viewport.
     pub fn ensure_visible(&mut self, viewport_height: usize) {
         if viewport_height == 0 {
@@ -183,6 +188,37 @@ impl FileTree {
     pub fn scroll_viewport_down(&mut self, lines: usize, viewport_height: usize) {
         let max = self.flat.len().saturating_sub(viewport_height);
         self.scroll_offset = (self.scroll_offset + lines).min(max);
+    }
+
+    /// Collect ws_paths of all currently expanded directories.
+    pub fn expanded_paths(&self) -> std::collections::HashSet<String> {
+        let mut set = std::collections::HashSet::new();
+        Self::collect_expanded(&self.root, &mut set);
+        set
+    }
+
+    fn collect_expanded(node: &FileNode, set: &mut std::collections::HashSet<String>) {
+        if node.kind == NodeKind::Dir && node.expanded && !node.ws_path.is_empty() {
+            set.insert(node.ws_path.clone());
+        }
+        for child in &node.children {
+            Self::collect_expanded(child, set);
+        }
+    }
+
+    /// Restore expanded state from a set of ws_paths.
+    pub fn restore_expanded(&mut self, paths: &std::collections::HashSet<String>) {
+        Self::apply_expanded(&mut self.root, paths);
+        self.rebuild_flat();
+    }
+
+    fn apply_expanded(node: &mut FileNode, paths: &std::collections::HashSet<String>) {
+        if node.kind == NodeKind::Dir && !node.ws_path.is_empty() {
+            node.expanded = paths.contains(&node.ws_path);
+        }
+        for child in &mut node.children {
+            Self::apply_expanded(child, paths);
+        }
     }
 
     /// Clamp scroll_offset to a valid range for the given viewport height.

@@ -51,6 +51,11 @@ fn build_node(path: &Path, ws_rel: &str, is_root: bool) -> anyhow::Result<FileNo
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
 
+            // Skip .git directory
+            if child_name == ".git" {
+                continue;
+            }
+
             let child_ws = if ws_rel.is_empty() {
                 child_name.clone()
             } else {

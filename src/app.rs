@@ -342,7 +342,33 @@ impl App {
     pub fn tick(&mut self) {
         if self.workspace.is_git() && self.last_git_refresh.elapsed().as_secs() >= 2 {
             self.refresh_snapshot();
+            // Rebuild file tree to pick up new/deleted files
+            if let Ok(mut new_tree) = crate::files::build_file_tree(self.workspace.root()) {
+                let expanded = self.file_tree.expanded_paths();
+                let old_selected = self.file_tree.selected_ws_path_raw().map(|s| s.to_string());
+                let old_scroll = self.file_tree.scroll_offset;
+
+                new_tree.restore_expanded(&expanded);
+
+                if let Some(ref prev) = old_selected {
+                    if let Some(idx) = new_tree
+                        .flat
+                        .iter()
+                        .position(|e| e.ws_path == prev.as_str())
+                    {
+                        new_tree.selected = idx;
+                    }
+                }
+                new_tree.scroll_offset = old_scroll;
+                self.file_tree = new_tree;
+            }
             self.last_git_refresh = Instant::now();
+        }
+        // Reload preview if file was modified on disk (mtime check, cheap)
+        if self.active_tab == SidebarTab::Explorer {
+            self.preview.check_file_changed(&self.workspace);
+            self.preview
+                .update_file_content(&self.selection, &self.workspace, &self.highlight);
         }
     }
 
