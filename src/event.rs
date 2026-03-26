@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
@@ -13,30 +13,29 @@ pub enum AppEvent {
     Tick,
 }
 
-/// Spawns a background thread that polls crossterm events and sends AppEvent.
-/// Supports ack-based pausing during external editor sessions.
 pub struct EventHandler {
     rx: mpsc::Receiver<AppEvent>,
     pause_flag: Arc<AtomicBool>,
-    /// Worker sends ack when it has confirmed it's paused (not in poll/read).
-    pause_ack_rx: mpsc::Receiver<()>,
+    generation: Arc<AtomicU64>,
+    ack_rx: mpsc::Receiver<u64>,
 }
 
 impl EventHandler {
     pub fn new(tick_rate: Duration) -> Self {
         let (tx, rx) = mpsc::channel();
         let pause_flag = Arc::new(AtomicBool::new(false));
-        let (ack_tx, ack_rx) = mpsc::channel::<()>();
+        let generation = Arc::new(AtomicU64::new(0));
+        let (ack_tx, ack_rx) = mpsc::channel::<u64>();
         let flag_clone = pause_flag.clone();
+        let gen_clone = generation.clone();
 
         thread::spawn(move || {
             let run = || -> anyhow::Result<()> {
                 loop {
-                    // Check pause flag BEFORE entering poll
                     if flag_clone.load(Ordering::Acquire) {
-                        // Signal to main thread: "I am paused, not in poll/read"
-                        let _ = ack_tx.send(());
-                        // Spin-wait until unpaused
+                        // Send ack with current generation
+                        let gen = gen_clone.load(Ordering::Acquire);
+                        let _ = ack_tx.send(gen);
                         while flag_clone.load(Ordering::Acquire) {
                             thread::sleep(Duration::from_millis(20));
                         }
@@ -65,29 +64,39 @@ impl EventHandler {
             let _ = run();
         });
 
-        Self { rx, pause_flag, pause_ack_rx: ack_rx }
+        Self { rx, pause_flag, generation, ack_rx }
     }
 
     pub fn next(&self) -> anyhow::Result<AppEvent> {
         Ok(self.rx.recv()?)
     }
 
-    /// Pause event polling and WAIT for the worker to confirm it's not in poll/read.
-    /// Returns error if ack not received — editor must not be launched in that case.
-    /// On failure, rolls back the pause flag so the event thread continues normally.
+    /// Pause event polling. Waits for worker to confirm with matching generation.
+    /// On failure, rolls back flag.
     pub fn pause(&self) -> anyhow::Result<()> {
+        let gen = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.pause_flag.store(true, Ordering::Release);
-        match self.pause_ack_rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(()) => Ok(()),
-            Err(_) => {
-                // Rollback: restore event thread to running state
+
+        // Wait for ack with matching generation
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
                 self.pause_flag.store(false, Ordering::Release);
-                anyhow::bail!("event thread did not acknowledge pause")
+                anyhow::bail!("event thread did not acknowledge pause");
+            }
+            match self.ack_rx.recv_timeout(remaining) {
+                Ok(ack_gen) if ack_gen == gen => return Ok(()),
+                Ok(_) => continue, // stale ack from previous generation, ignore
+                Err(_) => {
+                    self.pause_flag.store(false, Ordering::Release);
+                    anyhow::bail!("event thread did not acknowledge pause");
+                }
             }
         }
     }
 
-    /// Resume event polling. Drains any stale events from the channel.
+    /// Resume event polling. Drains stale events.
     pub fn resume(&self) {
         while self.rx.try_recv().is_ok() {}
         self.pause_flag.store(false, Ordering::Release);
