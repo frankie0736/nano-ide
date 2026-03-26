@@ -217,6 +217,7 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
     // Git entries list
     let list_start_y = inner.y + 3;
     let list_height = inner.height.saturating_sub(3) as usize;
+    app.git_list_height = list_height;
 
     let entries = app.git_entries();
     let selected = app.git_panel.selected;

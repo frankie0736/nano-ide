@@ -214,6 +214,8 @@ pub struct App {
     pub git_panel: GitPanelState,
     pub preview_viewport_height: usize,
     pub sidebar_viewport_height: usize,
+    /// Actual list height for git panel (set by renderer, excludes input+button rows)
+    pub git_list_height: usize,
 }
 
 impl App {
@@ -237,6 +239,7 @@ impl App {
             git_panel: GitPanelState::new(),
             preview_viewport_height: 40,
             sidebar_viewport_height: 40,
+            git_list_height: 40,
         };
         app.sync_selection_from_tree();
         app
@@ -469,7 +472,7 @@ impl App {
                             self.git_panel.selected -= 1;
                             let entries = self.git_entries();
                             self.git_panel.selected_id = entries.get(self.git_panel.selected).map(|e| (e.path.clone(), e.is_staged));
-                            self.git_panel.ensure_visible(self.sidebar_viewport_height);
+                            self.git_panel.ensure_visible(self.git_list_height);
                             self.sync_git_preview();
                         }
                     }
@@ -479,7 +482,7 @@ impl App {
                             self.git_panel.selected += 1;
                             let entries = self.git_entries();
                             self.git_panel.selected_id = entries.get(self.git_panel.selected).map(|e| (e.path.clone(), e.is_staged));
-                            self.git_panel.ensure_visible(self.sidebar_viewport_height);
+                            self.git_panel.ensure_visible(self.git_list_height);
                             self.sync_git_preview();
                         }
                     }
@@ -542,7 +545,7 @@ impl App {
                             self.file_tree.scroll_viewport_down(3, self.sidebar_viewport_height);
                         }
                         SidebarTab::Git => {
-                            let max = self.git_entries().len().saturating_sub(self.sidebar_viewport_height);
+                            let max = self.git_entries().len().saturating_sub(self.git_list_height);
                             self.git_panel.scroll_offset = (self.git_panel.scroll_offset + 3).min(max);
                         }
                     },
