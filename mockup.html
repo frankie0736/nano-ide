@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>nano-ide mockup</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #1e1e2e;
+    --surface: #181825;
+    --overlay: #313244;
+    --text: #cdd6f4;
+    --subtext: #6c7086;
+    --blue: #89b4fa;
+    --green: #a6e3a1;
+    --yellow: #f9e2af;
+    --red: #f38ba8;
+    --mauve: #cba6f7;
+    --teal: #94e2d5;
+    --peach: #fab387;
+    --border: #45475a;
+    --tab-active: #1e1e2e;
+    --tab-inactive: #11111b;
+    --sidebar-w: 280px;
+  }
+
+  body {
+    font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Consolas, monospace;
+    font-size: 13px;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── title bar ── */
+  .titlebar {
+    height: 28px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--subtext);
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  /* ── main layout ── */
+  .main {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* ── sidebar ── */
+  .sidebar {
+    width: var(--sidebar-w);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+
+  .sidebar-tabs {
+    display: flex;
+    height: 36px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .sidebar-tab {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    color: var(--subtext);
+    font-size: 12px;
+    border-bottom: 2px solid transparent;
+    transition: all 0.15s;
+    user-select: none;
+  }
+
+  .sidebar-tab:hover { color: var(--text); }
+
+  .sidebar-tab.active {
+    color: var(--blue);
+    border-bottom-color: var(--blue);
+  }
+
+  .sidebar-tab svg { width: 14px; height: 14px; }
+
+  .sidebar-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 0;
+  }
+
+  .sidebar-content::-webkit-scrollbar { width: 4px; }
+  .sidebar-content::-webkit-scrollbar-thumb { background: var(--overlay); border-radius: 2px; }
+
+  /* ── file tree ── */
+  .tree-item {
+    display: flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 12px;
+    cursor: pointer;
+    gap: 6px;
+    white-space: nowrap;
+    transition: background 0.1s;
+  }
+
+  .tree-item:hover { background: var(--overlay); }
+  .tree-item.selected { background: rgba(137, 180, 250, 0.12); }
+
+  .tree-item .indent { flex-shrink: 0; }
+  .tree-item .icon { width: 16px; text-align: center; flex-shrink: 0; font-size: 11px; }
+  .tree-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .tree-item .badge {
+    font-size: 11px;
+    font-weight: 600;
+    flex-shrink: 0;
+    width: 16px;
+    text-align: center;
+  }
+
+  .badge-u { color: var(--green); }
+  .badge-m { color: var(--yellow); }
+  .badge-d { color: var(--red); }
+
+  .folder-name { color: var(--text); }
+  .file-name { color: var(--text); }
+
+  .icon-folder { color: var(--blue); }
+  .icon-chevron { color: var(--subtext); font-size: 10px; }
+  .icon-file-go { color: var(--teal); }
+  .icon-file-json { color: var(--yellow); }
+  .icon-file-md { color: var(--blue); }
+  .icon-file-toml { color: var(--peach); }
+  .icon-file-default { color: var(--subtext); }
+
+  /* ── git panel ── */
+  .git-panel { display: none; }
+  .git-panel.visible { display: block; }
+  .file-panel.visible { display: block; }
+  .file-panel { display: block; }
+
+  .git-section-header {
+    display: flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 12px;
+    font-size: 12px;
+    color: var(--subtext);
+    gap: 8px;
+  }
+
+  .git-section-header .count {
+    background: var(--overlay);
+    color: var(--text);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 8px;
+  }
+
+  .git-input-row {
+    padding: 6px 12px;
+  }
+
+  .git-input {
+    width: 100%;
+    height: 30px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    padding: 0 10px;
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+  }
+
+  .git-input:focus { border-color: var(--blue); }
+  .git-input::placeholder { color: var(--subtext); }
+
+  .commit-btn {
+    margin: 4px 12px 8px;
+    height: 30px;
+    background: var(--blue);
+    color: var(--surface);
+    border: none;
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    width: calc(100% - 24px);
+    transition: opacity 0.15s;
+  }
+
+  .commit-btn:hover { opacity: 0.85; }
+
+  /* ── editor area ── */
+  .editor-area {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .editor-tabs {
+    display: flex;
+    height: 36px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    overflow-x: auto;
+  }
+
+  .editor-tab {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    padding: 0 16px;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--subtext);
+    border-right: 1px solid var(--border);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.1s;
+    user-select: none;
+  }
+
+  .editor-tab:hover { color: var(--text); }
+
+  .editor-tab.active {
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  .editor-tab .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--subtext);
+  }
+
+  .editor-tab.active .dot { background: var(--blue); }
+
+  .editor-tab .close {
+    width: 16px;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    font-size: 14px;
+    color: var(--subtext);
+    opacity: 0;
+    transition: all 0.1s;
+  }
+
+  .editor-tab:hover .close { opacity: 1; }
+  .editor-tab .close:hover { background: var(--overlay); color: var(--text); }
+
+  .editor-body {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* ── line numbers ── */
+  .line-numbers {
+    width: 50px;
+    background: var(--surface);
+    padding: 12px 0;
+    text-align: right;
+    color: var(--subtext);
+    font-size: 12px;
+    line-height: 22px;
+    user-select: none;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+
+  .line-numbers span {
+    display: block;
+    padding-right: 12px;
+  }
+
+  .line-numbers span.active-line { color: var(--text); }
+
+  /* ── code area ── */
+  .code-area {
+    flex: 1;
+    padding: 12px 16px;
+    line-height: 22px;
+    font-size: 13px;
+    overflow: auto;
+    white-space: pre;
+    tab-size: 4;
+  }
+
+  .code-area::-webkit-scrollbar { width: 6px; height: 6px; }
+  .code-area::-webkit-scrollbar-thumb { background: var(--overlay); border-radius: 3px; }
+
+  /* syntax colors */
+  .kw { color: var(--mauve); }
+  .fn { color: var(--blue); }
+  .str { color: var(--green); }
+  .cmt { color: var(--subtext); font-style: italic; }
+  .typ { color: var(--yellow); }
+  .num { color: var(--peach); }
+  .op { color: var(--teal); }
+  .pkg { color: var(--red); }
+
+  /* ── status bar ── */
+  .statusbar {
+    height: 24px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    font-size: 11px;
+    color: var(--subtext);
+    flex-shrink: 0;
+    gap: 16px;
+  }
+
+  .statusbar .left { display: flex; gap: 16px; flex: 1; }
+  .statusbar .right { display: flex; gap: 16px; }
+
+  .statusbar .branch {
+    color: var(--blue);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* ── empty state ── */
+  .empty-state {
+    display: none;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 12px;
+    color: var(--subtext);
+  }
+
+  .empty-state .logo {
+    font-size: 48px;
+    color: var(--overlay);
+  }
+
+  .empty-state .hint {
+    font-size: 12px;
+  }
+
+  .empty-state kbd {
+    background: var(--overlay);
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-family: inherit;
+    font-size: 11px;
+    color: var(--text);
+  }
+
+  /* ── resize handle ── */
+  .resize-handle {
+    width: 3px;
+    cursor: col-resize;
+    background: transparent;
+    transition: background 0.15s;
+    flex-shrink: 0;
+  }
+
+  .resize-handle:hover,
+  .resize-handle.dragging {
+    background: var(--blue);
+  }
+
+  /* ── cursor blink ── */
+  .cursor-line {
+    background: rgba(137, 180, 250, 0.06);
+    display: inline;
+  }
+
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0; }
+  }
+
+  .cursor {
+    display: inline-block;
+    width: 2px;
+    height: 15px;
+    background: var(--text);
+    animation: blink 1s step-end infinite;
+    vertical-align: text-bottom;
+    margin-left: -1px;
+  }
+</style>
+</head>
+<body>
+
+<!-- title bar -->
+<div class="titlebar">nano-ide — ~/code/git-guider</div>
+
+<!-- main -->
+<div class="main">
+
+  <!-- sidebar -->
+  <div class="sidebar" id="sidebar">
+    <div class="sidebar-tabs">
+      <div class="sidebar-tab active" data-panel="files" onclick="switchTab(this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
+        Explorer
+      </div>
+      <div class="sidebar-tab" data-panel="git" onclick="switchTab(this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M12 15V9m0 0L6 9m6 0l6 0"/></svg>
+        Git
+      </div>
+    </div>
+
+    <div class="sidebar-content">
+      <!-- file tree panel -->
+      <div class="file-panel visible" id="panel-files">
+        <!-- root -->
+        <div class="tree-item" onclick="toggleFolder(this)">
+          <span class="icon icon-chevron">&#9660;</span>
+          <span class="icon icon-folder">&#128193;</span>
+          <span class="name folder-name" style="font-weight:600">git-guider</span>
+        </div>
+        <!-- cmd -->
+        <div class="tree-item" style="padding-left:28px" onclick="toggleFolder(this)">
+          <span class="icon icon-chevron">&#9654;</span>
+          <span class="icon icon-folder">&#128193;</span>
+          <span class="name folder-name">cmd</span>
+        </div>
+        <!-- internal (expanded) -->
+        <div class="tree-item" style="padding-left:28px" onclick="toggleFolder(this)">
+          <span class="icon icon-chevron">&#9660;</span>
+          <span class="icon icon-folder">&#128193;</span>
+          <span class="name folder-name">internal</span>
+          <span class="badge badge-u">●</span>
+        </div>
+          <div class="tree-item" style="padding-left:52px" onclick="toggleFolder(this)">
+            <span class="icon icon-chevron">&#9654;</span>
+            <span class="icon icon-folder">&#128193;</span>
+            <span class="name folder-name">cmdexec</span>
+            <span class="badge badge-u">●</span>
+          </div>
+          <div class="tree-item" style="padding-left:52px" onclick="toggleFolder(this)">
+            <span class="icon icon-chevron">&#9654;</span>
+            <span class="icon icon-folder">&#128193;</span>
+            <span class="name folder-name">session</span>
+            <span class="badge badge-u">●</span>
+          </div>
+          <div class="tree-item" style="padding-left:52px" onclick="toggleFolder(this)">
+            <span class="icon icon-chevron">&#9654;</span>
+            <span class="icon icon-folder">&#128193;</span>
+            <span class="name folder-name">training</span>
+            <span class="badge badge-u">●</span>
+          </div>
+          <div class="tree-item" style="padding-left:52px" onclick="toggleFolder(this)">
+            <span class="icon icon-chevron">&#9654;</span>
+            <span class="icon icon-folder">&#128193;</span>
+            <span class="name folder-name">verify</span>
+            <span class="badge badge-u">●</span>
+          </div>
+        <!-- tasks -->
+        <div class="tree-item" style="padding-left:28px" onclick="toggleFolder(this)">
+          <span class="icon icon-chevron">&#9654;</span>
+          <span class="icon icon-folder">&#128193;</span>
+          <span class="name folder-name">tasks</span>
+          <span class="badge badge-u">●</span>
+        </div>
+        <!-- files -->
+        <div class="tree-item selected" style="padding-left:28px" onclick="openFile(this, 'main.go')">
+          <span class="icon" style="width:16px"></span>
+          <span class="icon icon-file-go">GO</span>
+          <span class="name file-name">main.go</span>
+        </div>
+        <div class="tree-item" style="padding-left:28px" onclick="openFile(this, 'go.mod')">
+          <span class="icon" style="width:16px"></span>
+          <span class="icon icon-file-go">GO</span>
+          <span class="name file-name">go.mod</span>
+          <span class="badge badge-u">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:28px" onclick="openFile(this, 'go.sum')">
+          <span class="icon" style="width:16px"></span>
+          <span class="icon icon-file-go">GO</span>
+          <span class="name file-name">go.sum</span>
+          <span class="badge badge-u">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:28px" onclick="openFile(this, 'README.md')">
+          <span class="icon" style="width:16px"></span>
+          <span class="icon icon-file-md">MD</span>
+          <span class="name file-name">README.md</span>
+        </div>
+      </div>
+
+      <!-- git panel -->
+      <div class="git-panel" id="panel-git">
+        <div class="git-input-row">
+          <input class="git-input" type="text" placeholder="Commit message...">
+        </div>
+        <button class="commit-btn">Commit</button>
+
+        <div class="git-section-header">
+          <span class="icon icon-chevron">&#9660;</span>
+          Staged
+          <span class="count">2</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">algebra.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/cmdexec</span>
+          <span class="badge badge-u" style="margin-left:8px">A</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">env.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/cmdexec</span>
+          <span class="badge badge-u" style="margin-left:8px">A</span>
+        </div>
+
+        <div class="git-section-header" style="margin-top:4px">
+          <span class="icon icon-chevron">&#9660;</span>
+          Changes
+          <span class="count">13</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">go.mod</span>
+          <span class="badge badge-m" style="margin-left:auto">M</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">go.sum</span>
+          <span class="badge badge-m" style="margin-left:auto">M</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">exec.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/cmdexec</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">exec_test.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/cmdexec</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">parse.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/cmdexec</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">session.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/session</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">mastery.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/training</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">service.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/training</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">store.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/training</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-go" style="font-size:10px">GO</span>
+          <span class="name file-name">verify.go</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">internal/verify</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+        <div class="tree-item" style="padding-left:20px">
+          <span class="icon icon-file-json" style="font-size:10px">{}</span>
+          <span class="name file-name">vertical.json</span>
+          <span style="color:var(--subtext);font-size:11px;margin-left:auto">tasks</span>
+          <span class="badge badge-u" style="margin-left:8px">U</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- resize handle -->
+  <div class="resize-handle" id="resizeHandle"></div>
+
+  <!-- editor -->
+  <div class="editor-area">
+    <div class="editor-tabs">
+      <div class="editor-tab active">
+        <span class="dot"></span>
+        main.go
+        <span class="close">&times;</span>
+      </div>
+      <div class="editor-tab">
+        <span class="dot"></span>
+        go.mod
+        <span class="close">&times;</span>
+      </div>
+    </div>
+    <div class="editor-body">
+      <div class="line-numbers" id="lineNumbers"></div>
+      <div class="code-area" id="codeArea"></div>
+    </div>
+  </div>
+</div>
+
+<!-- status bar -->
+<div class="statusbar">
+  <div class="left">
+    <span class="branch">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 01-9 9"/></svg>
+      main
+    </span>
+    <span>Ln 12, Col 18</span>
+  </div>
+  <div class="right">
+    <span>UTF-8</span>
+    <span>Go</span>
+    <span>2 spaces</span>
+  </div>
+</div>
+
+<script>
+// ── tab switching ──
+function switchTab(el) {
+  document.querySelectorAll('.sidebar-tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+
+  const panel = el.dataset.panel;
+  document.getElementById('panel-files').classList.toggle('visible', panel === 'files');
+  document.getElementById('panel-files').style.display = panel === 'files' ? 'block' : 'none';
+  document.getElementById('panel-git').classList.toggle('visible', panel === 'git');
+  document.getElementById('panel-git').style.display = panel === 'git' ? 'block' : 'none';
+}
+
+// ── folder toggle ──
+function toggleFolder(el) {
+  const chevron = el.querySelector('.icon-chevron');
+  if (!chevron) return;
+  chevron.innerHTML = chevron.innerHTML === '▶' ? '▼' : '▶';
+}
+
+// ── file select ──
+function openFile(el, name) {
+  document.querySelectorAll('.tree-item').forEach(i => i.classList.remove('selected'));
+  el.classList.add('selected');
+}
+
+// ── resize handle ──
+const handle = document.getElementById('resizeHandle');
+const sidebar = document.getElementById('sidebar');
+let dragging = false;
+
+handle.addEventListener('mousedown', e => {
+  dragging = true;
+  handle.classList.add('dragging');
+  e.preventDefault();
+});
+
+document.addEventListener('mousemove', e => {
+  if (!dragging) return;
+  const w = Math.max(180, Math.min(500, e.clientX));
+  sidebar.style.width = w + 'px';
+});
+
+document.addEventListener('mouseup', () => {
+  dragging = false;
+  handle.classList.remove('dragging');
+});
+
+// ── render code ──
+const code = `<span class="kw">package</span> main
+
+<span class="kw">import</span> (
+	<span class="str">"fmt"</span>
+	<span class="str">"os"</span>
+
+	<span class="str">"github.com/git-guider/internal/cmdexec"</span>
+	<span class="str">"github.com/git-guider/internal/session"</span>
+)
+
+<span class="kw">func</span> <span class="fn">main</span>() {
+	<span class="cmt">// Initialize session</span>
+	sess, err <span class="op">:=</span> session.<span class="fn">New</span>()
+	<span class="kw">if</span> err <span class="op">!=</span> <span class="kw">nil</span> {
+		fmt.<span class="fn">Fprintf</span>(os.Stderr, <span class="str">"failed to init session: %v\\n"</span>, err)
+		os.<span class="fn">Exit</span>(<span class="num">1</span>)
+	}
+	<span class="kw">defer</span> sess.<span class="fn">Close</span>()
+
+	<span class="cmt">// Parse and execute command</span>
+	cmd, err <span class="op">:=</span> cmdexec.<span class="fn">Parse</span>(os.Args[<span class="num">1</span>:])
+	<span class="kw">if</span> err <span class="op">!=</span> <span class="kw">nil</span> {
+		fmt.<span class="fn">Fprintf</span>(os.Stderr, <span class="str">"parse error: %v\\n"</span>, err)
+		os.<span class="fn">Exit</span>(<span class="num">1</span>)
+	}
+
+	<span class="kw">if</span> err <span class="op">:=</span> cmd.<span class="fn">Execute</span>(sess); err <span class="op">!=</span> <span class="kw">nil</span> {
+		fmt.<span class="fn">Fprintf</span>(os.Stderr, <span class="str">"error: %v\\n"</span>, err)
+		os.<span class="fn">Exit</span>(<span class="num">1</span>)
+	}<span class="cursor"></span>
+}`;
+
+document.getElementById('codeArea').innerHTML = code;
+
+// line numbers
+const lines = code.split('\n').length;
+const ln = document.getElementById('lineNumbers');
+for (let i = 1; i <= lines; i++) {
+  const s = document.createElement('span');
+  s.textContent = i;
+  if (i === 12) s.classList.add('active-line');
+  ln.appendChild(s);
+}
+
+// init panel visibility
+document.getElementById('panel-git').style.display = 'none';
+</script>
+</body>
+</html>
