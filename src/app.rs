@@ -148,8 +148,8 @@ impl PreviewCache {
 /// Git panel state — navigation within the staged/unstaged lists.
 pub struct GitPanelState {
     pub selected: usize,
-    /// Path-based selection identity — survives snapshot refreshes.
-    pub selected_path: Option<String>,
+    /// Path + staged flag — survives snapshot refreshes, distinguishes same-path entries.
+    pub selected_id: Option<(String, bool)>,
     pub commit_message: String,
     pub input_focused: bool,
     pub scroll_offset: usize,
@@ -159,29 +159,45 @@ impl GitPanelState {
     pub fn new() -> Self {
         Self {
             selected: 0,
-            selected_path: None,
+            selected_id: None,
             commit_message: String::new(),
             input_focused: false,
             scroll_offset: 0,
         }
     }
 
-    /// After snapshot refresh, rebind selected index to the stored path.
-    /// Clamps if the path disappeared.
+    /// After snapshot refresh, rebind selected index to the stored (path, is_staged).
     pub fn rebind_selection(&mut self, entries: &[GitPanelEntry]) {
-        if let Some(ref path) = self.selected_path {
-            if let Some(idx) = entries.iter().position(|e| &e.path == path) {
+        if let Some(ref id) = self.selected_id {
+            if let Some(idx) = entries.iter().position(|e| e.path == id.0 && e.is_staged == id.1) {
                 self.selected = idx;
                 return;
             }
+            // Same path but different staged flag
+            if let Some(idx) = entries.iter().position(|e| e.path == id.0) {
+                self.selected = idx;
+                self.selected_id = Some((entries[idx].path.clone(), entries[idx].is_staged));
+                return;
+            }
         }
-        // Path gone or never set — clamp
+        // Clamp
         if !entries.is_empty() {
             self.selected = self.selected.min(entries.len() - 1);
+            self.selected_id = Some((entries[self.selected].path.clone(), entries[self.selected].is_staged));
         } else {
             self.selected = 0;
+            self.selected_id = None;
         }
-        self.selected_path = entries.get(self.selected).map(|e| e.path.clone());
+    }
+
+    /// Ensure selected item is visible within viewport.
+    pub fn ensure_visible(&mut self, viewport_height: usize) {
+        if viewport_height == 0 { return; }
+        if self.selected < self.scroll_offset {
+            self.scroll_offset = self.selected;
+        } else if self.selected >= self.scroll_offset + viewport_height {
+            self.scroll_offset = self.selected - viewport_height + 1;
+        }
     }
 }
 
@@ -244,9 +260,18 @@ impl App {
         if let Workspace::GitRepo { ref repo, .. } = self.workspace {
             self.snapshot = git::load_snapshot(repo).ok();
         }
-        // Rebind git panel selection to path after refresh
         let entries = self.git_entries();
         self.git_panel.rebind_selection(&entries);
+
+        // Sync preview if on Git tab
+        if self.active_tab == SidebarTab::Git {
+            if entries.is_empty() {
+                self.selection = Selection::None;
+                self.preview = PreviewCache::empty();
+            } else {
+                self.sync_git_preview();
+            }
+        }
     }
 
     /// Get the combined git entry list: staged first, then unstaged.
@@ -369,7 +394,7 @@ impl App {
         let entries = self.git_entries();
         if index < entries.len() {
             self.git_panel.selected = index;
-            self.git_panel.selected_path = Some(entries[index].path.clone());
+            self.git_panel.selected_id = Some((entries[index].path.clone(), entries[index].is_staged));
             self.sync_git_preview();
         }
     }
@@ -443,7 +468,8 @@ impl App {
                         if self.git_panel.selected > 0 {
                             self.git_panel.selected -= 1;
                             let entries = self.git_entries();
-                            self.git_panel.selected_path = entries.get(self.git_panel.selected).map(|e| e.path.clone());
+                            self.git_panel.selected_id = entries.get(self.git_panel.selected).map(|e| (e.path.clone(), e.is_staged));
+                            self.git_panel.ensure_visible(self.sidebar_viewport_height);
                             self.sync_git_preview();
                         }
                     }
@@ -452,7 +478,8 @@ impl App {
                         if self.git_panel.selected + 1 < len {
                             self.git_panel.selected += 1;
                             let entries = self.git_entries();
-                            self.git_panel.selected_path = entries.get(self.git_panel.selected).map(|e| e.path.clone());
+                            self.git_panel.selected_id = entries.get(self.git_panel.selected).map(|e| (e.path.clone(), e.is_staged));
+                            self.git_panel.ensure_visible(self.sidebar_viewport_height);
                             self.sync_git_preview();
                         }
                     }
