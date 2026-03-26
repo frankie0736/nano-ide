@@ -351,4 +351,47 @@ mod tests {
         tree.ensure_visible(3); // viewport of 3 lines
         assert_eq!(tree.scroll_offset, 2); // 4 - 3 + 1 = 2
     }
+
+    #[test]
+    fn scroll_viewport_up_independent_of_selection() {
+        let mut tree = make_tree();
+        tree.selected = 0;
+        tree.scroll_offset = 3;
+        tree.scroll_viewport_up(2);
+        assert_eq!(tree.scroll_offset, 1);
+        assert_eq!(tree.selected, 0); // unchanged
+    }
+
+    #[test]
+    fn scroll_viewport_down_clamps_to_last_page() {
+        let mut tree = make_tree();
+        // 5 items, viewport 3 → max offset = 2
+        tree.scroll_viewport_down(10, 3);
+        assert_eq!(tree.scroll_offset, 2);
+    }
+
+    #[test]
+    fn clamp_viewport_on_resize() {
+        let mut tree = make_tree();
+        tree.scroll_offset = 4; // past the end for any viewport
+        tree.clamp_viewport(3); // 5 items, viewport 3 → max 2
+        assert_eq!(tree.scroll_offset, 2);
+    }
+
+    #[test]
+    fn move_up_at_top_stays() {
+        let mut tree = make_tree();
+        tree.selected = 0;
+        tree.move_up();
+        assert_eq!(tree.selected, 0);
+    }
+
+    #[test]
+    fn move_down_at_bottom_stays() {
+        let mut tree = make_tree();
+        tree.selected = tree.flat.len() - 1;
+        let last = tree.selected;
+        tree.move_down();
+        assert_eq!(tree.selected, last);
+    }
 }

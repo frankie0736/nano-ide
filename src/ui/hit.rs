@@ -12,13 +12,10 @@ pub enum Pane {
 /// What a mouse click/scroll can hit.
 #[derive(Clone, Debug)]
 pub enum HitTarget {
-    /// Pane-level: registered first, covers the entire pane area.
     Pane(Pane),
     SidebarTab(SidebarTab),
     TreeEntry(usize),
     GitEntry(usize),
-    CommitButton,
-    CommitInput,
 }
 
 /// Produced by each render pass. Maps screen regions to semantic targets.
@@ -120,5 +117,33 @@ mod tests {
             Some(HitTarget::Pane(Pane::Sidebar))
         ));
         assert_eq!(map.hit_pane(10, 20), Some(Pane::Sidebar));
+    }
+
+    #[test]
+    fn hit_pane_distinguishes_sidebar_and_preview() {
+        let mut map = HitMap::default();
+        map.push(Rect::new(0, 0, 30, 40), HitTarget::Pane(Pane::Sidebar));
+        map.push(Rect::new(30, 0, 50, 40), HitTarget::Pane(Pane::Preview));
+
+        assert_eq!(map.hit_pane(10, 10), Some(Pane::Sidebar));
+        assert_eq!(map.hit_pane(50, 10), Some(Pane::Preview));
+        assert_eq!(map.hit_pane(90, 10), None); // outside both
+    }
+
+    #[test]
+    fn git_entry_hit_target() {
+        let mut map = HitMap::default();
+        map.push(Rect::new(0, 0, 30, 40), HitTarget::Pane(Pane::Sidebar));
+        map.push(Rect::new(0, 5, 30, 1), HitTarget::GitEntry(0));
+        map.push(Rect::new(0, 6, 30, 1), HitTarget::GitEntry(1));
+
+        // Specific entry wins over pane
+        assert!(matches!(map.hit_test(10, 5), Some(HitTarget::GitEntry(0))));
+        assert!(matches!(map.hit_test(10, 6), Some(HitTarget::GitEntry(1))));
+        // Empty area falls back to pane
+        assert!(matches!(
+            map.hit_test(10, 10),
+            Some(HitTarget::Pane(Pane::Sidebar))
+        ));
     }
 }
