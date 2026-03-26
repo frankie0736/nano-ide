@@ -1,13 +1,14 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, Paragraph, Tabs},
 };
 
 use crate::app::{App, Focus, GitRow, SidebarTab, build_git_rows};
 use crate::model::file_tree::NodeKind;
+use crate::theme::Theme as T;
 use crate::ui::hit::{HitTarget, Pane};
 
 pub mod hit;
@@ -63,7 +64,7 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let tabs = Tabs::new(titles)
         .select(selected_idx)
-        .highlight_style(Style::default().fg(Color::Cyan));
+        .highlight_style(Style::default().fg(T::BLUE));
 
     frame.render_widget(tabs, tab_area);
 
@@ -88,9 +89,9 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
     let focus_style = if matches!(app.focus(), Focus::Sidebar) {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(T::BLUE)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(T::SUBTEXT)
     };
 
     let block = Block::default()
@@ -112,6 +113,7 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
         let tree = app.file_tree();
         let scroll = tree.scroll_offset;
         let selected = tree.selected;
+        let snapshot = app.snapshot.as_ref();
 
         let items: Vec<ListItem> = tree
             .flat
@@ -128,19 +130,34 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
                 };
 
                 let name_style = match entry.kind {
-                    NodeKind::Dir => Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD),
-                    NodeKind::File => Style::default().fg(Color::White),
+                    NodeKind::Dir => Style::default().fg(T::BLUE).add_modifier(Modifier::BOLD),
+                    NodeKind::File => Style::default().fg(T::TEXT),
                 };
 
-                let line = Line::from(vec![
-                    Span::raw(indent),
-                    Span::styled(icon.to_string(), Style::default().fg(Color::DarkGray)),
-                    Span::styled(entry.name.clone(), name_style),
-                ]);
+                // Git status badge from RepoSnapshot
+                let badge = snapshot.and_then(|snap| {
+                    if entry.kind == NodeKind::Dir {
+                        if snap.dir_has_changes(&entry.ws_path) { Some("●") } else { None }
+                    } else {
+                        snap.status_for(&entry.ws_path).map(|s| s.label())
+                    }
+                });
 
+                let mut spans = vec![
+                    Span::raw(indent),
+                    Span::styled(icon.to_string(), Style::default().fg(T::SUBTEXT)),
+                    Span::styled(entry.name.clone(), name_style),
+                ];
+
+                if let Some(badge_text) = badge {
+                    spans.push(Span::raw(" "));
+                    spans.push(Span::styled(badge_text.to_string(), Style::default().fg(T::GREEN)));
+                }
+
+                let line = Line::from(spans);
                 let item = ListItem::new(line);
                 if i == selected {
-                    item.style(Style::default().bg(Color::DarkGray))
+                    item.style(Style::default().bg(T::OVERLAY))
                 } else {
                     item
                 }
@@ -170,9 +187,9 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
     let focus_style = if matches!(app.focus(), Focus::Sidebar) {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(T::BLUE)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(T::SUBTEXT)
     };
 
     let block = Block::default()
@@ -190,9 +207,9 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
     // Commit input
     let input_area = Rect::new(inner.x, inner.y, inner.width, 1);
     let input_style = if app.git_panel.input_focused {
-        Style::default().fg(Color::White).bg(Color::DarkGray)
+        Style::default().fg(T::TEXT).bg(T::OVERLAY)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(T::SUBTEXT)
     };
     let input_text = if app.git_panel.commit_message.is_empty() && !app.git_panel.input_focused {
         "Press 'c' to type commit message...".to_string()
@@ -206,9 +223,9 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
     // Commit button
     let btn_area = Rect::new(inner.x, inner.y + 1, inner.width.min(20), 1);
     let btn_style = if app.git_panel.commit_message.trim().is_empty() {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(T::SUBTEXT)
     } else {
-        Style::default().fg(Color::Black).bg(Color::Cyan)
+        Style::default().fg(T::SURFACE).bg(T::BLUE)
     };
     let btn = Paragraph::new(" Commit ").style(btn_style);
     frame.render_widget(btn, btn_area);
@@ -236,7 +253,7 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
             GitRow::Header(text) => {
                 items.push(ListItem::new(Line::from(Span::styled(
                     text.clone(),
-                    Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD),
+                    Style::default().fg(T::SUBTEXT).add_modifier(Modifier::BOLD),
                 ))));
             }
             GitRow::Entry(idx) => {
@@ -244,17 +261,17 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
                 let filename = entry.path.rsplit('/').next().unwrap_or(&entry.path);
                 let dir = if entry.path.contains('/') { &entry.path[..entry.path.len() - filename.len()] } else { "" };
                 let status_color = if entry.is_staged {
-                    Color::Green
+                    T::GREEN
                 } else {
-                    match entry.status.label() { "M" => Color::Yellow, "U" => Color::Green, "D" => Color::Red, _ => Color::White }
+                    match entry.status.label() { "M" => T::YELLOW, "U" => T::GREEN, "D" => T::RED, _ => T::TEXT }
                 };
                 let line = Line::from(vec![
                     Span::styled(format!(" {} ", entry.status.label()), Style::default().fg(status_color)),
                     Span::raw(filename.to_string()),
-                    Span::styled(format!(" {}", dir), Style::default().fg(Color::DarkGray)),
+                    Span::styled(format!(" {}", dir), Style::default().fg(T::SUBTEXT)),
                 ]);
                 let item = if *idx == app.git_panel.selected {
-                    ListItem::new(line).style(Style::default().bg(Color::DarkGray))
+                    ListItem::new(line).style(Style::default().bg(T::OVERLAY))
                 } else {
                     ListItem::new(line)
                 };
@@ -277,9 +294,9 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     let focus_style = if matches!(app.focus(), Focus::Preview) {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(T::BLUE)
     } else {
-        Style::default().fg(Color::DarkGray)
+        Style::default().fg(T::SUBTEXT)
     };
 
     let title = match app.selection().ws_path() {
@@ -305,7 +322,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     // Branch on selection, not on lines content — empty file is a valid loaded state
     if app.selection().ws_path().is_none() {
         let msg = Paragraph::new("No file selected")
-            .style(Style::default().fg(Color::DarkGray));
+            .style(Style::default().fg(T::SUBTEXT));
         frame.render_widget(msg, inner);
         return;
     }
@@ -319,7 +336,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
         .take(viewport_height)
         .map(|(i, line)| {
             let line_num = format!("{:>4} ", i + 1);
-            let mut spans = vec![Span::styled(line_num, Style::default().fg(Color::DarkGray))];
+            let mut spans = vec![Span::styled(line_num, Style::default().fg(T::SUBTEXT))];
             spans.extend(line.spans.iter().cloned());
             Line::from(spans)
         })
@@ -340,8 +357,25 @@ fn draw_statusbar(frame: &mut Frame, app: &App, area: Rect) {
         None => String::new(),
     };
 
-    let status = format!("  {} | {} | Ctrl+Q quit", branch, file_info);
-    let paragraph = Paragraph::new(status)
-        .style(Style::default().fg(Color::DarkGray).bg(Color::Black));
+    let changes_count = app.snapshot.as_ref().map(|s| {
+        let staged = s.staged.len();
+        let unstaged = s.unstaged.len();
+        if staged + unstaged > 0 {
+            format!(" +{} ~{}", staged, unstaged)
+        } else {
+            String::new()
+        }
+    }).unwrap_or_default();
+
+    let left = Line::from(vec![
+        Span::styled("  ", Style::default().bg(T::SURFACE)),
+        Span::styled(format!(" {} ", branch), Style::default().fg(T::BLUE).bg(T::SURFACE)),
+        Span::styled(changes_count, Style::default().fg(T::YELLOW).bg(T::SURFACE)),
+        Span::styled(" | ", Style::default().fg(T::SUBTEXT).bg(T::SURFACE)),
+        Span::styled(file_info, Style::default().fg(T::TEXT).bg(T::SURFACE)),
+    ]);
+
+    let paragraph = Paragraph::new(left)
+        .style(Style::default().bg(T::SURFACE));
     frame.render_widget(paragraph, area);
 }

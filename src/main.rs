@@ -5,6 +5,7 @@ mod files;
 mod git;
 mod highlight;
 mod model;
+mod theme;
 mod ui;
 
 use std::env;
