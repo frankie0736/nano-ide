@@ -210,7 +210,8 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let preview = app.preview();
 
-    if preview.lines.is_empty() {
+    // Branch on selection, not on lines content — empty file is a valid loaded state
+    if app.selection().ws_path().is_none() {
         let msg = Paragraph::new("No file selected")
             .style(Style::default().fg(Color::DarkGray));
         frame.render_widget(msg, inner);
