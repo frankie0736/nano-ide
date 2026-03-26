@@ -369,8 +369,10 @@ impl App {
             }
             new_tree.scroll_offset = old_scroll;
             self.file_tree = new_tree;
-            // Re-sync selection from the new tree to keep preview consistent
-            self.sync_selection_from_tree();
+            // Only sync selection when on Explorer — Git tab has its own projection
+            if self.active_tab == SidebarTab::Explorer {
+                self.sync_selection_from_tree();
+            }
         }
 
         self.last_git_refresh = Instant::now();
