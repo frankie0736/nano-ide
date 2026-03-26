@@ -1,5 +1,4 @@
 mod app;
-mod editor;
 mod event;
 mod files;
 mod git;
@@ -23,22 +22,16 @@ use app::{Action, App};
 use event::{AppEvent, EventHandler};
 use model::workspace::Workspace;
 
-/// RAII guard: restores terminal on drop (normal exit, error, or panic).
-/// Created before any terminal mutation so cleanup always runs.
 struct TerminalGuard {
     active: bool,
 }
 
 impl TerminalGuard {
-    /// Must be called BEFORE any terminal mutation.
     fn new() -> Self {
         Self { active: false }
     }
 
-    /// Perform terminal setup. On failure, Drop still runs to clean up
-    /// any partial state (e.g. raw mode enabled but alt screen failed).
     fn init(&mut self) -> anyhow::Result<Terminal<CrosstermBackend<io::Stdout>>> {
-        // Install panic hook first
         let original_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             let _ = disable_raw_mode();
@@ -47,7 +40,7 @@ impl TerminalGuard {
         }));
 
         enable_raw_mode()?;
-        self.active = true; // from here, Drop will clean up
+        self.active = true;
 
         let mut stdout = io::stdout();
         execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
@@ -69,11 +62,7 @@ impl Drop for TerminalGuard {
 
 fn main() -> anyhow::Result<()> {
     let root = match env::args().nth(1) {
-        Some(p) => {
-            let p = std::path::PathBuf::from(p);
-            // Canonicalize to resolve symlinks and validate existence
-            p.canonicalize()?
-        }
+        Some(p) => std::path::PathBuf::from(p).canonicalize()?,
         None => env::current_dir()?,
     };
 
@@ -102,33 +91,27 @@ fn run(
         match events.next()? {
             AppEvent::Key(key) => match app.handle_key(key) {
                 Action::Quit => return Ok(()),
-                Action::OpenEditor(path) => {
-                    // Pause event thread — only proceed if ack received
-                    if let Err(e) = events.pause() {
-                        eprintln!("cannot open editor: {}", e);
+                Action::RevealInFinder(path) => {
+                    // Open containing folder in system file manager
+                    let dir = if path.is_dir() {
+                        &path
                     } else {
-                        disable_raw_mode()?;
-                        execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture)?;
-
-                        if let Err(e) = editor::open_editor(&path) {
-                            eprintln!("editor error: {}", e);
-                        }
-
-                        enable_raw_mode()?;
-                        execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
-                        *terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-
-                        events.resume();
-                        app.on_editor_return();
+                        path.parent().unwrap_or(&path)
+                    };
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = std::process::Command::new("open").arg(dir).spawn();
+                    }
+                    #[cfg(target_os = "linux")]
+                    {
+                        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
                     }
                 }
                 Action::None => {}
             },
-            AppEvent::Mouse(mouse) => match app.handle_mouse(mouse) {
-                Action::Quit => return Ok(()),
-                Action::OpenEditor(_) => {} // mouse doesn't trigger editor
-                Action::None => {}
-            },
+            AppEvent::Mouse(mouse) => {
+                let _ = app.handle_mouse(mouse);
+            }
             AppEvent::Resize => {}
             AppEvent::Tick => {
                 app.tick();

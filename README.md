@@ -2,26 +2,15 @@
 
 A minimal TUI file browser and git client, built with Rust.
 
-```
-┌─────────────┬──────────────────────────┐
-│ [Explorer]  │                          │
-│ [Git]       │     File Preview         │
-│  tab        │     (syntax highlighted) │
-│             │                          │
-│  file tree  │     or                   │
-│  or         │                          │
-│  git status │     Side-by-side Diff    │
-│             │                          │
-└─────────────┴──────────────────────────┘
-```
+![screenshot](assets/screenshot.jpg)
 
 ## Features
 
 - **File Explorer** — browse directory trees with `.gitignore` filtering
-- **Git Panel** — view staged/unstaged changes, stage/unstage files, commit
+- **Git Panel** — view staged/unstaged changes, stage/unstage files
 - **Side-by-side Diff** — select a changed file in Git tab to see left/right diff
 - **Syntax Highlighting** — powered by syntect (base16-ocean.dark theme)
-- **External Editor** — press `e` to open any file in `$EDITOR`
+- **Reveal in Finder** — press `r` to open file location in system file manager
 - **Catppuccin Mocha** — dark theme with consistent color palette
 
 ## Install
@@ -65,14 +54,10 @@ nano-ide ~/code    # open a specific directory
 | `↑` `↓` | Move selection |
 | `←` `→` | Collapse / expand directory |
 | `Enter` | Toggle directory / select file |
-| `Tab` | Switch focus: sidebar ↔ preview |
-| `Ctrl+1` | Explorer tab |
-| `Ctrl+2` | Git tab |
-| `e` | Open file in `$EDITOR` |
-| `s` / `u` | Stage / unstage (Git tab) |
-| `c` | Type commit message (Git tab) |
-| `Enter` | Commit (when in commit input) |
-| `Esc` | Cancel commit input |
+| `e` | Explorer tab |
+| `g` | Git tab |
+| `r` | Reveal in system file manager |
+| `[` / `]` | Shrink / expand sidebar width |
 | `q` | Quit |
 
 Mouse: click to select files/tabs, click directories to expand/collapse, scroll wheel to navigate lists and preview.
@@ -85,9 +70,8 @@ src/
   app.rs           — state machine, Action dispatch
   event.rs         — background event polling with pause/resume
   files.rs         — .gitignore-aware directory walker
-  git.rs           — git2 operations (status, stage, diff, commit)
+  git.rs           — git2 operations (status, stage, diff)
   highlight.rs     — syntect syntax highlighting
-  editor.rs        — $EDITOR integration via sh -c
   theme.rs         — Catppuccin Mocha color constants
   model/
     workspace.rs   — PlainDir | GitRepo domain model

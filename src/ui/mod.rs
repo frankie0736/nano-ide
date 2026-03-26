@@ -6,7 +6,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{build_git_rows, App, Focus, GitRow, SidebarTab};
+use crate::app::{build_git_rows, App, GitRow, SidebarTab};
 use crate::model::file_tree::NodeKind;
 use crate::theme::Theme as T;
 use crate::ui::hit::{HitTarget, Pane};
@@ -26,7 +26,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let body_chunks = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(30), Constraint::Percentage(70)])
+        .constraints([
+            Constraint::Percentage(app.sidebar_pct),
+            Constraint::Percentage(100 - app.sidebar_pct),
+        ])
         .split(body);
 
     let sidebar_rect = body_chunks[0];
@@ -93,11 +96,7 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focus_style = if matches!(app.focus(), Focus::Sidebar) {
-        Style::default().fg(T::BLUE)
-    } else {
-        Style::default().fg(T::SUBTEXT)
-    };
+    let focus_style = Style::default().fg(T::SUBTEXT);
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -198,11 +197,7 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focus_style = if matches!(app.focus(), Focus::Sidebar) {
-        Style::default().fg(T::BLUE)
-    } else {
-        Style::default().fg(T::SUBTEXT)
-    };
+    let focus_style = Style::default().fg(T::SUBTEXT);
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -212,40 +207,13 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    if inner.height < 4 {
+    if inner.height < 1 {
         return;
     }
 
-    // Commit input
-    let input_area = Rect::new(inner.x, inner.y, inner.width, 1);
-    let input_style = if app.git_panel.input_focused {
-        Style::default().fg(T::TEXT).bg(T::OVERLAY)
-    } else {
-        Style::default().fg(T::SUBTEXT)
-    };
-    let input_text = if app.git_panel.commit_message.is_empty() && !app.git_panel.input_focused {
-        "Press 'c' to type commit message...".to_string()
-    } else {
-        app.git_panel.commit_message.clone()
-    };
-    let input = Paragraph::new(input_text).style(input_style);
-    frame.render_widget(input, input_area);
-    app.hit_map_mut().push(input_area, HitTarget::CommitInput);
-
-    // Commit button
-    let btn_area = Rect::new(inner.x, inner.y + 1, inner.width.min(20), 1);
-    let btn_style = if app.git_panel.commit_message.trim().is_empty() {
-        Style::default().fg(T::SUBTEXT)
-    } else {
-        Style::default().fg(T::SURFACE).bg(T::BLUE)
-    };
-    let btn = Paragraph::new(" Commit ").style(btn_style);
-    frame.render_widget(btn, btn_area);
-    app.hit_map_mut().push(btn_area, HitTarget::CommitButton);
-
     // Git entries list
-    let list_start_y = inner.y + 3;
-    let list_height = inner.height.saturating_sub(3) as usize;
+    let list_start_y = inner.y;
+    let list_height = inner.height as usize;
     app.git_list_height = list_height;
 
     let entries = app.git_entries();
@@ -318,11 +286,7 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focus_style = if matches!(app.focus(), Focus::Preview) {
-        Style::default().fg(T::BLUE)
-    } else {
-        Style::default().fg(T::SUBTEXT)
-    };
+    let focus_style = Style::default().fg(T::SUBTEXT);
 
     let title = match app.selection().ws_path() {
         Some(p) => format!(" {} ", p),
