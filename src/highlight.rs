@@ -4,8 +4,8 @@ use syntect::easy::HighlightLines;
 use syntect::highlighting::Style as SynStyle;
 use syntect::highlighting::{Theme, ThemeSet};
 use syntect::parsing::SyntaxSet;
+use syntect::util::LinesWithEndings;
 
-/// Loaded once at startup, reused for all highlighting.
 pub struct HighlightAssets {
     pub syntax_set: SyntaxSet,
     pub theme: Theme,
@@ -19,16 +19,7 @@ impl HighlightAssets {
         Self { syntax_set, theme }
     }
 
-    /// Highlight only the visible viewport lines from raw content.
-    /// For performance, only processes lines from `skip` onward (resets highlighter state).
-    /// Trades cross-line highlighting accuracy for speed on large files.
-    pub fn highlight_viewport(
-        &self,
-        content: &str,
-        filename: &str,
-        skip: usize,
-        take: usize,
-    ) -> Vec<Line<'static>> {
+    pub fn highlight(&self, content: &str, filename: &str) -> Vec<Line<'static>> {
         let ext = filename.rsplit('.').next().unwrap_or("");
         let syntax = self
             .syntax_set
@@ -37,22 +28,15 @@ impl HighlightAssets {
 
         let mut highlighter = HighlightLines::new(syntax, &self.theme);
 
-        content
-            .lines()
-            .skip(skip)
-            .take(take)
+        LinesWithEndings::from(content)
             .map(|line| {
-                let line_with_nl = format!("{}\n", line);
                 let ranges = highlighter
-                    .highlight_line(&line_with_nl, &self.syntax_set)
+                    .highlight_line(line, &self.syntax_set)
                     .unwrap_or_default();
                 let spans: Vec<Span<'static>> = ranges
                     .into_iter()
                     .map(|(style, text)| {
-                        Span::styled(
-                            text.trim_end_matches('\n').to_string(),
-                            syn_style_to_ratatui(style),
-                        )
+                        Span::styled(text.to_string(), syn_style_to_ratatui(style))
                     })
                     .collect();
                 Line::from(spans)

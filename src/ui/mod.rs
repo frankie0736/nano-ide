@@ -6,7 +6,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{App, SidebarTab};
+use crate::app::{App, Focus, SidebarTab};
 use crate::model::file_tree::NodeKind;
 use crate::model::git_panel::{build_git_rows, GitRow};
 use crate::theme::Theme as T;
@@ -97,7 +97,11 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focus_style = Style::default().fg(T::SUBTEXT);
+    let focus_style = if matches!(app.focus(), Focus::Sidebar) {
+        Style::default().fg(T::BLUE)
+    } else {
+        Style::default().fg(T::SUBTEXT)
+    };
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -198,7 +202,11 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focus_style = Style::default().fg(T::SUBTEXT);
+    let focus_style = if matches!(app.focus(), Focus::Sidebar) {
+        Style::default().fg(T::BLUE)
+    } else {
+        Style::default().fg(T::SUBTEXT)
+    };
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -287,7 +295,11 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
-    let focus_style = Style::default().fg(T::SUBTEXT);
+    let focus_style = if matches!(app.focus(), Focus::Preview) {
+        Style::default().fg(T::BLUE)
+    } else {
+        Style::default().fg(T::SUBTEXT)
+    };
 
     let title = match app.selection().ws_path() {
         Some(p) => format!(" {} ", p),
@@ -371,27 +383,17 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(Paragraph::new(left_lines), left_rect);
         frame.render_widget(Paragraph::new(right_lines), right_rect);
     } else {
-        // Normal file content — highlight only the visible viewport
-        let filename = app
-            .selection()
-            .ws_path()
-            .map(|p| p.as_str().to_string())
-            .unwrap_or_default();
-        let scroll = preview.scroll;
-        let highlighted = app.highlight().highlight_viewport(
-            &preview.raw_content,
-            &filename,
-            scroll,
-            viewport_height,
-        );
-
-        let lines: Vec<Line> = highlighted
-            .into_iter()
+        // Normal file content with pre-computed syntax highlighting
+        let lines: Vec<Line> = preview
+            .lines
+            .iter()
             .enumerate()
+            .skip(preview.scroll)
+            .take(viewport_height)
             .map(|(i, line)| {
-                let line_num = format!("{:>4} ", scroll + i + 1);
+                let line_num = format!("{:>4} ", i + 1);
                 let mut spans = vec![Span::styled(line_num, Style::default().fg(T::SUBTEXT))];
-                spans.extend(line.spans);
+                spans.extend(line.spans.iter().cloned());
                 Line::from(spans)
             })
             .collect();

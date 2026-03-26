@@ -18,6 +18,12 @@ pub enum SidebarTab {
     Git,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Sidebar,
+    Preview,
+}
+
 pub enum Action {
     None,
     Quit,
@@ -26,6 +32,7 @@ pub enum Action {
 
 pub struct App {
     active_tab: SidebarTab,
+    focus: Focus,
     workspace: Workspace,
     selection: Selection,
     hit_map: HitMap,
@@ -51,6 +58,7 @@ impl App {
 
         let mut app = Self {
             active_tab: SidebarTab::Explorer,
+            focus: Focus::Sidebar,
             workspace,
             selection: Selection::None,
             hit_map: HitMap::default(),
@@ -72,6 +80,9 @@ impl App {
     pub fn active_tab(&self) -> SidebarTab {
         self.active_tab
     }
+    pub fn focus(&self) -> Focus {
+        self.focus
+    }
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
     }
@@ -92,9 +103,6 @@ impl App {
     }
     pub fn preview_mut(&mut self) -> &mut PreviewCache {
         &mut self.preview
-    }
-    pub fn highlight(&self) -> &HighlightAssets {
-        &self.highlight
     }
 
     pub fn refresh_snapshot(&mut self) {
@@ -193,7 +201,7 @@ impl App {
         }
         self.file_tree.ensure_visible(self.sidebar_viewport_height);
         self.preview
-            .update_file_content(&self.selection, &self.workspace);
+            .update_file_content(&self.selection, &self.workspace, &self.highlight);
     }
 
     pub fn select_tree_entry(&mut self, index: usize) {
@@ -250,7 +258,30 @@ impl App {
             }
         }
 
-        self.handle_sidebar_key(key)
+        if key.code == KeyCode::Tab {
+            self.focus = match self.focus {
+                Focus::Sidebar => Focus::Preview,
+                Focus::Preview => Focus::Sidebar,
+            };
+            return Action::None;
+        }
+
+        match self.focus {
+            Focus::Sidebar => self.handle_sidebar_key(key),
+            Focus::Preview => self.handle_preview_key(key),
+        }
+    }
+
+    fn handle_preview_key(&mut self, key: KeyEvent) -> Action {
+        let vh = self.preview_viewport_height;
+        match key.code {
+            KeyCode::Up => self.preview.scroll_up(1),
+            KeyCode::Down => self.preview.scroll_down(1, vh),
+            KeyCode::PageUp => self.preview.scroll_up(vh),
+            KeyCode::PageDown => self.preview.scroll_down(vh, vh),
+            _ => {}
+        }
+        Action::None
     }
 
     fn handle_sidebar_key(&mut self, key: KeyEvent) -> Action {
@@ -324,7 +355,12 @@ impl App {
                         HitTarget::SidebarTab(tab) => self.set_tab(tab),
                         HitTarget::TreeEntry(index) => self.select_tree_entry(index),
                         HitTarget::GitEntry(index) => self.select_git_entry(index),
-                        HitTarget::Pane(_) => {}
+                        HitTarget::Pane(Pane::Sidebar) => {
+                            self.focus = Focus::Sidebar;
+                        }
+                        HitTarget::Pane(Pane::Preview) => {
+                            self.focus = Focus::Preview;
+                        }
                     }
                 }
             }

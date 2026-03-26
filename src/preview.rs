@@ -1,6 +1,7 @@
 use ratatui::text::Line;
 
 use crate::files;
+use crate::highlight::HighlightAssets;
 use crate::model::selection::{Selection, WsPath};
 use crate::model::workspace::Workspace;
 
@@ -18,7 +19,7 @@ pub struct DiffRow {
 pub struct PreviewCache {
     cached_for: Option<WsPath>,
     cached_mode: PreviewMode,
-    pub raw_content: String,
+    pub lines: Vec<Line<'static>>,
     pub diff_rows: Vec<DiffRow>,
     pub scroll: usize,
     pub total_lines: usize,
@@ -29,20 +30,25 @@ impl PreviewCache {
         Self {
             cached_for: None,
             cached_mode: PreviewMode::FileContent,
-            raw_content: String::new(),
+            lines: Vec::new(),
             diff_rows: Vec::new(),
             scroll: 0,
             total_lines: 0,
         }
     }
 
-    pub fn update_file_content(&mut self, selection: &Selection, workspace: &Workspace) {
+    pub fn update_file_content(
+        &mut self,
+        selection: &Selection,
+        workspace: &Workspace,
+        assets: &HighlightAssets,
+    ) {
         let current = selection.ws_path();
         let cached = self.cached_for.as_ref();
         if current == cached && self.cached_mode == PreviewMode::FileContent {
             return;
         }
-        self.load_file(selection, workspace);
+        self.load_file(selection, workspace, assets);
     }
 
     pub fn load_diff(&mut self, ws_path: &WsPath, diff_text: &str) {
@@ -110,26 +116,31 @@ impl PreviewCache {
 
         self.total_lines = rows.len();
         self.diff_rows = rows;
-        self.raw_content.clear();
+        self.lines.clear();
         self.cached_for = Some(ws_path.clone());
         self.cached_mode = PreviewMode::Diff;
         self.scroll = 0;
     }
 
-    fn load_file(&mut self, selection: &Selection, workspace: &Workspace) {
+    fn load_file(
+        &mut self,
+        selection: &Selection,
+        workspace: &Workspace,
+        assets: &HighlightAssets,
+    ) {
         match selection.ws_path() {
             Some(ws_path) => {
                 let abs = ws_path.to_absolute(workspace.root());
                 match files::read_file(&abs) {
                     Ok(content) => {
-                        self.total_lines = content.lines().count();
-                        self.raw_content = content;
+                        self.lines = assets.highlight(&content, ws_path.as_str());
+                        self.total_lines = self.lines.len();
                         self.cached_for = Some(ws_path.clone());
                         self.cached_mode = PreviewMode::FileContent;
                         self.scroll = 0;
                     }
                     Err(e) => {
-                        self.raw_content = format!("Error reading file: {}", e);
+                        self.lines = vec![Line::raw(format!("Error reading file: {}", e))];
                         self.total_lines = 1;
                         self.cached_for = Some(ws_path.clone());
                         self.cached_mode = PreviewMode::FileContent;
