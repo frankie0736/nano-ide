@@ -300,8 +300,10 @@ impl App {
         }
         let entries = self.git_entries();
         self.git_panel.rebind_selection(&entries);
+        // Rebuild row projection so selected_row is current
+        build_git_rows(&entries, &mut self.git_panel);
+        self.git_panel.ensure_visible(self.git_list_height);
 
-        // Sync preview if on Git tab
         if self.active_tab == SidebarTab::Git {
             if entries.is_empty() {
                 self.selection = Selection::None;
@@ -357,6 +359,13 @@ impl App {
                 self.refresh_snapshot();
             }
         }
+    }
+
+    /// Recompute display row projection and ensure visible. Call after any git selection change.
+    fn sync_git_rows_and_visible(&mut self) {
+        let entries = self.git_entries();
+        build_git_rows(&entries, &mut self.git_panel);
+        self.git_panel.ensure_visible(self.git_list_height);
     }
 
     /// Sync diff preview for git panel's selected entry.
@@ -433,6 +442,7 @@ impl App {
         if index < entries.len() {
             self.git_panel.selected = index;
             self.git_panel.selected_id = Some((entries[index].path.clone(), entries[index].is_staged));
+            self.sync_git_rows_and_visible();
             self.sync_git_preview();
         }
     }
@@ -507,7 +517,7 @@ impl App {
                             self.git_panel.selected -= 1;
                             let entries = self.git_entries();
                             self.git_panel.selected_id = entries.get(self.git_panel.selected).map(|e| (e.path.clone(), e.is_staged));
-                            self.git_panel.ensure_visible(self.git_list_height);
+                            self.sync_git_rows_and_visible();
                             self.sync_git_preview();
                         }
                     }
@@ -517,7 +527,7 @@ impl App {
                             self.git_panel.selected += 1;
                             let entries = self.git_entries();
                             self.git_panel.selected_id = entries.get(self.git_panel.selected).map(|e| (e.path.clone(), e.is_staged));
-                            self.git_panel.ensure_visible(self.git_list_height);
+                            self.sync_git_rows_and_visible();
                             self.sync_git_preview();
                         }
                     }
