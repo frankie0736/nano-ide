@@ -14,24 +14,32 @@ pub enum AppEvent {
 }
 
 /// Spawns a background thread that polls crossterm events and sends AppEvent.
-/// Supports pausing during external editor sessions.
+/// Supports ack-based pausing during external editor sessions.
 pub struct EventHandler {
     rx: mpsc::Receiver<AppEvent>,
-    paused: Arc<AtomicBool>,
+    pause_flag: Arc<AtomicBool>,
+    /// Worker sends ack when it has confirmed it's paused (not in poll/read).
+    pause_ack_rx: mpsc::Receiver<()>,
 }
 
 impl EventHandler {
     pub fn new(tick_rate: Duration) -> Self {
         let (tx, rx) = mpsc::channel();
-        let paused = Arc::new(AtomicBool::new(false));
-        let paused_clone = paused.clone();
+        let pause_flag = Arc::new(AtomicBool::new(false));
+        let (ack_tx, ack_rx) = mpsc::channel::<()>();
+        let flag_clone = pause_flag.clone();
 
         thread::spawn(move || {
             let run = || -> anyhow::Result<()> {
                 loop {
-                    // When paused, spin-wait without polling stdin
-                    if paused_clone.load(Ordering::Relaxed) {
-                        thread::sleep(Duration::from_millis(50));
+                    // Check pause flag BEFORE entering poll
+                    if flag_clone.load(Ordering::Acquire) {
+                        // Signal to main thread: "I am paused, not in poll/read"
+                        let _ = ack_tx.send(());
+                        // Spin-wait until unpaused
+                        while flag_clone.load(Ordering::Acquire) {
+                            thread::sleep(Duration::from_millis(20));
+                        }
                         continue;
                     }
 
@@ -57,22 +65,25 @@ impl EventHandler {
             let _ = run();
         });
 
-        Self { rx, paused }
+        Self { rx, pause_flag, pause_ack_rx: ack_rx }
     }
 
     pub fn next(&self) -> anyhow::Result<AppEvent> {
         Ok(self.rx.recv()?)
     }
 
-    /// Pause event polling (for external editor sessions).
+    /// Pause event polling and WAIT for the worker to confirm it's not in poll/read.
+    /// After this returns, stdin is exclusively available to the caller.
     pub fn pause(&self) {
-        self.paused.store(true, Ordering::Relaxed);
+        self.pause_flag.store(true, Ordering::Release);
+        // Wait for worker ack (it may currently be in poll with tick_rate timeout,
+        // so worst case we wait up to tick_rate + epsilon)
+        let _ = self.pause_ack_rx.recv_timeout(Duration::from_secs(2));
     }
 
     /// Resume event polling. Drains any stale events from the channel.
     pub fn resume(&self) {
-        // Drain stale events
         while self.rx.try_recv().is_ok() {}
-        self.paused.store(false, Ordering::Relaxed);
+        self.pause_flag.store(false, Ordering::Release);
     }
 }

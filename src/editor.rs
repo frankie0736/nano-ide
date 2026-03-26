@@ -1,19 +1,17 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Open a file in $EDITOR.
-/// Parses $EDITOR as a shell-style command (supports "code -w", "nvim -u NORC", etc.).
+/// Open a file in $EDITOR via shell execution.
+/// Delegates to `sh -c "$EDITOR <path>"` so that $EDITOR values with
+/// arguments, quoted paths, or shell features work correctly.
 /// Falls back to "vi" if $EDITOR is unset.
 pub fn open_editor(path: &Path) -> anyhow::Result<()> {
-    let editor_var = std::env::var("EDITOR").unwrap_or_else(|_| "vi".to_string());
-    let parts: Vec<&str> = editor_var.split_whitespace().collect();
-    if parts.is_empty() {
-        anyhow::bail!("$EDITOR is empty");
-    }
+    let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".to_string());
+    let path_str = path.to_string_lossy();
 
-    let status = Command::new(parts[0])
-        .args(&parts[1..])
-        .arg(path)
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg(format!("{} \"{}\"", editor, path_str))
         .status()?;
 
     if !status.success() {
