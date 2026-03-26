@@ -103,6 +103,7 @@ pub struct App {
     preview: PreviewCache,
     /// Set by the renderer each frame so scroll clamping uses real dimensions.
     pub preview_viewport_height: usize,
+    pub sidebar_viewport_height: usize,
 }
 
 impl App {
@@ -115,7 +116,8 @@ impl App {
             hit_map: HitMap::default(),
             file_tree,
             preview: PreviewCache::empty(),
-            preview_viewport_height: 40, // overwritten on first draw
+            preview_viewport_height: 40,
+            sidebar_viewport_height: 40,
         };
         // Sync selection from tree on construction so initial state is consistent
         app.sync_selection_from_tree();
@@ -181,6 +183,8 @@ impl App {
         if new_sel != self.selection {
             self.selection = new_sel;
         }
+        // Ensure selected row is visible after selection change
+        self.file_tree.ensure_visible(self.sidebar_viewport_height);
         self.preview.update_if_needed(&self.selection, &self.workspace);
     }
 
@@ -305,7 +309,7 @@ impl App {
             MouseEventKind::ScrollDown => {
                 match self.hit_map.hit_pane(mouse.column, mouse.row) {
                     Some(Pane::Sidebar) => {
-                        self.file_tree.scroll_viewport_down(3);
+                        self.file_tree.scroll_viewport_down(3, self.sidebar_viewport_height);
                     }
                     _ => {
                         self.preview.scroll_down(3, vh);

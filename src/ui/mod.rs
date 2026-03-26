@@ -102,7 +102,9 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(block, area);
 
     let viewport_height = inner.height as usize;
-    app.file_tree_mut().ensure_visible(viewport_height);
+    // Do NOT call ensure_visible here — it's called after selection-changing actions only
+    // Store viewport height for scroll clamping
+    app.sidebar_viewport_height = viewport_height;
 
     // Collect rendering data (immutable borrow scope)
     let (items, hit_entries): (Vec<ListItem>, Vec<(Rect, usize)>) = {

@@ -185,8 +185,9 @@ impl FileTree {
     }
 
     /// Scroll viewport down by N lines without changing selection.
-    pub fn scroll_viewport_down(&mut self, lines: usize) {
-        let max = self.flat.len().saturating_sub(1);
+    /// Clamps to last full page to avoid blank space.
+    pub fn scroll_viewport_down(&mut self, lines: usize, viewport_height: usize) {
+        let max = self.flat.len().saturating_sub(viewport_height);
         self.scroll_offset = (self.scroll_offset + lines).min(max);
     }
 }
