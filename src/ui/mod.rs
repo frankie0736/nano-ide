@@ -1,12 +1,12 @@
 use ratatui::{
-    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, Paragraph, Tabs},
+    Frame,
 };
 
-use crate::app::{App, Focus, GitRow, SidebarTab, build_git_rows};
+use crate::app::{build_git_rows, App, Focus, GitRow, SidebarTab};
 use crate::model::file_tree::NodeKind;
 use crate::theme::Theme as T;
 use crate::ui::hit::{HitTarget, Pane};
@@ -33,8 +33,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let preview_rect = body_chunks[1];
 
     // Register pane-level hit targets FIRST (lowest priority, base layer)
-    app.hit_map_mut().push(sidebar_rect, HitTarget::Pane(Pane::Sidebar));
-    app.hit_map_mut().push(preview_rect, HitTarget::Pane(Pane::Preview));
+    app.hit_map_mut()
+        .push(sidebar_rect, HitTarget::Pane(Pane::Sidebar));
+    app.hit_map_mut()
+        .push(preview_rect, HitTarget::Pane(Pane::Preview));
 
     draw_sidebar(frame, app, sidebar_rect);
     draw_preview(frame, app, preview_rect);
@@ -70,13 +72,16 @@ fn draw_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
 
     // Register tab hit targets (on top of pane)
     if app.workspace().is_git() {
-        let half = tab_area.width / 2;
+        // Match ratatui Tabs rendering: each label width + divider
+        let explorer_width = " Explorer ".len() as u16 + 1; // +1 for divider
+        let git_start = tab_area.x + explorer_width;
+        let git_width = tab_area.width.saturating_sub(explorer_width);
         app.hit_map_mut().push(
-            Rect::new(tab_area.x, tab_area.y, half, tab_area.height),
+            Rect::new(tab_area.x, tab_area.y, explorer_width, tab_area.height),
             HitTarget::SidebarTab(SidebarTab::Explorer),
         );
         app.hit_map_mut().push(
-            Rect::new(tab_area.x + half, tab_area.y, tab_area.width - half, tab_area.height),
+            Rect::new(git_start, tab_area.y, git_width, tab_area.height),
             HitTarget::SidebarTab(SidebarTab::Git),
         );
     }
@@ -137,7 +142,11 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
                 // Git status badge from RepoSnapshot
                 let badge = snapshot.and_then(|snap| {
                     if entry.kind == NodeKind::Dir {
-                        if snap.dir_has_changes(&entry.ws_path) { Some("●") } else { None }
+                        if snap.dir_has_changes(&entry.ws_path) {
+                            Some("●")
+                        } else {
+                            None
+                        }
                     } else {
                         snap.status_for(&entry.ws_path).map(|s| s.label())
                     }
@@ -151,7 +160,10 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
 
                 if let Some(badge_text) = badge {
                     spans.push(Span::raw(" "));
-                    spans.push(Span::styled(badge_text.to_string(), Style::default().fg(T::GREEN)));
+                    spans.push(Span::styled(
+                        badge_text.to_string(),
+                        Style::default().fg(T::GREEN),
+                    ));
                 }
 
                 let line = Line::from(spans);
@@ -259,14 +271,26 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
             GitRow::Entry(idx) => {
                 let entry = &entries[*idx];
                 let filename = entry.path.rsplit('/').next().unwrap_or(&entry.path);
-                let dir = if entry.path.contains('/') { &entry.path[..entry.path.len() - filename.len()] } else { "" };
+                let dir = if entry.path.contains('/') {
+                    &entry.path[..entry.path.len() - filename.len()]
+                } else {
+                    ""
+                };
                 let status_color = if entry.is_staged {
                     T::GREEN
                 } else {
-                    match entry.status.label() { "M" => T::YELLOW, "U" => T::GREEN, "D" => T::RED, _ => T::TEXT }
+                    match entry.status.label() {
+                        "M" => T::YELLOW,
+                        "U" => T::GREEN,
+                        "D" => T::RED,
+                        _ => T::TEXT,
+                    }
                 };
                 let line = Line::from(vec![
-                    Span::styled(format!(" {} ", entry.status.label()), Style::default().fg(status_color)),
+                    Span::styled(
+                        format!(" {} ", entry.status.label()),
+                        Style::default().fg(status_color),
+                    ),
                     Span::raw(filename.to_string()),
                     Span::styled(format!(" {}", dir), Style::default().fg(T::SUBTEXT)),
                 ]);
@@ -284,7 +308,8 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
     // Register hit targets
     for (row_offset, entry_idx) in &hit_data {
         let row_rect = Rect::new(inner.x, list_start_y + row_offset, inner.width, 1);
-        app.hit_map_mut().push(row_rect, HitTarget::GitEntry(*entry_idx));
+        app.hit_map_mut()
+            .push(row_rect, HitTarget::GitEntry(*entry_idx));
     }
 
     let list_area = Rect::new(inner.x, list_start_y, inner.width, list_height as u16);
@@ -321,29 +346,84 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 
     // Branch on selection, not on lines content — empty file is a valid loaded state
     if app.selection().ws_path().is_none() {
-        let msg = Paragraph::new("No file selected")
-            .style(Style::default().fg(T::SUBTEXT));
+        let msg = Paragraph::new("No file selected").style(Style::default().fg(T::SUBTEXT));
         frame.render_widget(msg, inner);
         return;
     }
 
     let viewport_height = inner.height as usize;
-    let lines: Vec<Line> = preview
-        .lines
-        .iter()
-        .enumerate()
-        .skip(preview.scroll)
-        .take(viewport_height)
-        .map(|(i, line)| {
-            let line_num = format!("{:>4} ", i + 1);
-            let mut spans = vec![Span::styled(line_num, Style::default().fg(T::SUBTEXT))];
-            spans.extend(line.spans.iter().cloned());
-            Line::from(spans)
-        })
-        .collect();
 
-    let paragraph = Paragraph::new(lines);
-    frame.render_widget(paragraph, inner);
+    if preview.is_diff() {
+        // Side-by-side diff rendering
+        let half_width = inner.width / 2;
+
+        // Draw vertical separator
+        for y in inner.y..inner.y + inner.height {
+            let sep = Paragraph::new("│").style(Style::default().fg(T::SUBTEXT));
+            frame.render_widget(
+                sep,
+                Rect::new(inner.x + half_width.saturating_sub(1), y, 1, 1),
+            );
+        }
+
+        let left_content_width = half_width.saturating_sub(1);
+        let left_rect = Rect::new(inner.x, inner.y, left_content_width, inner.height);
+        let right_rect = Rect::new(
+            inner.x + half_width,
+            inner.y,
+            inner.width - half_width,
+            inner.height,
+        );
+
+        let left_lines: Vec<Line> = preview
+            .diff_rows
+            .iter()
+            .enumerate()
+            .skip(preview.scroll)
+            .take(viewport_height)
+            .map(|(i, row)| {
+                let line_num = format!("{:>3} ", i + 1);
+                let mut spans = vec![Span::styled(line_num, Style::default().fg(T::SUBTEXT))];
+                spans.extend(row.left.spans.iter().cloned());
+                Line::from(spans)
+            })
+            .collect();
+
+        let right_lines: Vec<Line> = preview
+            .diff_rows
+            .iter()
+            .enumerate()
+            .skip(preview.scroll)
+            .take(viewport_height)
+            .map(|(i, row)| {
+                let line_num = format!("{:>3} ", i + 1);
+                let mut spans = vec![Span::styled(line_num, Style::default().fg(T::SUBTEXT))];
+                spans.extend(row.right.spans.iter().cloned());
+                Line::from(spans)
+            })
+            .collect();
+
+        frame.render_widget(Paragraph::new(left_lines), left_rect);
+        frame.render_widget(Paragraph::new(right_lines), right_rect);
+    } else {
+        // Normal file content rendering
+        let lines: Vec<Line> = preview
+            .lines
+            .iter()
+            .enumerate()
+            .skip(preview.scroll)
+            .take(viewport_height)
+            .map(|(i, line)| {
+                let line_num = format!("{:>4} ", i + 1);
+                let mut spans = vec![Span::styled(line_num, Style::default().fg(T::SUBTEXT))];
+                spans.extend(line.spans.iter().cloned());
+                Line::from(spans)
+            })
+            .collect();
+
+        let paragraph = Paragraph::new(lines);
+        frame.render_widget(paragraph, inner);
+    }
 }
 
 fn draw_statusbar(frame: &mut Frame, app: &App, area: Rect) {
@@ -357,25 +437,31 @@ fn draw_statusbar(frame: &mut Frame, app: &App, area: Rect) {
         None => String::new(),
     };
 
-    let changes_count = app.snapshot.as_ref().map(|s| {
-        let staged = s.staged.len();
-        let unstaged = s.unstaged.len();
-        if staged + unstaged > 0 {
-            format!(" +{} ~{}", staged, unstaged)
-        } else {
-            String::new()
-        }
-    }).unwrap_or_default();
+    let changes_count = app
+        .snapshot
+        .as_ref()
+        .map(|s| {
+            let staged = s.staged.len();
+            let unstaged = s.unstaged.len();
+            if staged + unstaged > 0 {
+                format!(" +{} ~{}", staged, unstaged)
+            } else {
+                String::new()
+            }
+        })
+        .unwrap_or_default();
 
     let left = Line::from(vec![
         Span::styled("  ", Style::default().bg(T::SURFACE)),
-        Span::styled(format!(" {} ", branch), Style::default().fg(T::BLUE).bg(T::SURFACE)),
+        Span::styled(
+            format!(" {} ", branch),
+            Style::default().fg(T::BLUE).bg(T::SURFACE),
+        ),
         Span::styled(changes_count, Style::default().fg(T::YELLOW).bg(T::SURFACE)),
         Span::styled(" | ", Style::default().fg(T::SUBTEXT).bg(T::SURFACE)),
         Span::styled(file_info, Style::default().fg(T::TEXT).bg(T::SURFACE)),
     ]);
 
-    let paragraph = Paragraph::new(left)
-        .style(Style::default().bg(T::SURFACE));
+    let paragraph = Paragraph::new(left).style(Style::default().bg(T::SURFACE));
     frame.render_widget(paragraph, area);
 }

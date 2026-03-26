@@ -1,9 +1,9 @@
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use syntect::highlighting::{Theme, ThemeSet};
-use syntect::parsing::SyntaxSet;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::Style as SynStyle;
+use syntect::highlighting::{Theme, ThemeSet};
+use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
 /// Loaded once at startup, reused for all highlighting.
@@ -49,10 +49,6 @@ impl HighlightAssets {
 }
 
 fn syn_style_to_ratatui(style: SynStyle) -> Style {
-    let fg = Color::Rgb(
-        style.foreground.r,
-        style.foreground.g,
-        style.foreground.b,
-    );
+    let fg = Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
     Style::default().fg(fg)
 }

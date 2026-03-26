@@ -12,8 +12,7 @@ pub fn load_snapshot(repo: &Repository) -> anyhow::Result<RepoSnapshot> {
     let mut unstaged = std::collections::HashMap::new();
 
     let mut opts = StatusOptions::new();
-    opts.include_untracked(true)
-        .recurse_untracked_dirs(true);
+    opts.include_untracked(true).recurse_untracked_dirs(true);
 
     let statuses = repo.statuses(Some(&mut opts))?;
 
@@ -58,12 +57,7 @@ pub fn load_snapshot(repo: &Repository) -> anyhow::Result<RepoSnapshot> {
 /// Get the current branch name.
 fn get_branch_name(repo: &Repository) -> String {
     match repo.head() {
-        Ok(reference) => {
-            reference
-                .shorthand()
-                .unwrap_or("HEAD")
-                .to_string()
-        }
+        Ok(reference) => reference.shorthand().unwrap_or("HEAD").to_string(),
         Err(_) => "no branch".to_string(),
     }
 }
@@ -100,6 +94,7 @@ pub fn unstage_file(repo: &Repository, path: &str) -> anyhow::Result<()> {
 }
 
 /// Get diff for a specific file (unstaged changes).
+/// For untracked files, shows full content as additions.
 pub fn get_diff(repo: &Repository, path: &str) -> anyhow::Result<String> {
     let mut opts = DiffOptions::new();
     opts.pathspec(path);
@@ -119,6 +114,21 @@ pub fn get_diff(repo: &Repository, path: &str) -> anyhow::Result<String> {
         result.push_str(content);
         true
     })?;
+
+    // Untracked files produce empty diff — show full content as additions
+    if result.is_empty() {
+        if let Some(workdir) = repo.workdir() {
+            let abs = workdir.join(path);
+            if let Ok(content) = std::fs::read_to_string(&abs) {
+                result.push_str(&format!("=== new file: {}\n", path));
+                for line in content.lines() {
+                    result.push('+');
+                    result.push_str(line);
+                    result.push('\n');
+                }
+            }
+        }
+    }
 
     Ok(result)
 }

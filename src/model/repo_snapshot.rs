@@ -26,11 +26,12 @@ impl FileStatus {
 /// and statusbar all project from this.
 pub struct RepoSnapshot {
     pub branch: String,
-    pub staged: HashMap<String, FileStatus>,    // repo-relative path → status
-    pub unstaged: HashMap<String, FileStatus>,   // repo-relative path → status
+    pub staged: HashMap<String, FileStatus>, // repo-relative path → status
+    pub unstaged: HashMap<String, FileStatus>, // repo-relative path → status
 }
 
 impl RepoSnapshot {
+    #[cfg(test)]
     pub fn empty() -> Self {
         Self {
             branch: String::new(),
@@ -42,7 +43,10 @@ impl RepoSnapshot {
     /// Get the combined status for a path (for explorer badge).
     /// Staged takes precedence for display.
     pub fn status_for(&self, ws_path: &str) -> Option<FileStatus> {
-        self.staged.get(ws_path).or_else(|| self.unstaged.get(ws_path)).copied()
+        self.staged
+            .get(ws_path)
+            .or_else(|| self.unstaged.get(ws_path))
+            .copied()
     }
 
     /// Check if a directory path has any changed files underneath it.
@@ -86,7 +90,8 @@ mod tests {
     #[test]
     fn dir_has_changes_detects_nested() {
         let mut snap = RepoSnapshot::empty();
-        snap.unstaged.insert("src/foo/bar.rs".into(), FileStatus::Modified);
+        snap.unstaged
+            .insert("src/foo/bar.rs".into(), FileStatus::Modified);
         assert!(snap.dir_has_changes("src"));
         assert!(snap.dir_has_changes("src/foo"));
         assert!(!snap.dir_has_changes("lib"));

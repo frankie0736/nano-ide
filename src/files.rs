@@ -30,7 +30,7 @@ fn build_node(path: &Path, ws_rel: &str, is_root: bool) -> anyhow::Result<FileNo
 
         let walker = WalkBuilder::new(path)
             .max_depth(Some(1))
-            .hidden(false)      // show dotfiles — filtering is only via .gitignore
+            .hidden(false) // show dotfiles — filtering is only via .gitignore
             .git_ignore(true)
             .git_global(true)
             .git_exclude(true)

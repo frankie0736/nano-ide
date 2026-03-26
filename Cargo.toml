@@ -2,6 +2,11 @@
 name = "nano-ide"
 version = "0.1.0"
 edition = "2021"
+description = "A minimal TUI file browser and git client"
+license = "MIT"
+repository = "https://github.com/yansircc/nano-ide"
+keywords = ["tui", "git", "file-browser", "terminal"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 ratatui = "0.29"

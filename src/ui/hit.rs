@@ -115,7 +115,10 @@ mod tests {
         }
 
         // Below the last tree entry: hit_test returns Pane, hit_pane returns Sidebar
-        assert!(matches!(map.hit_test(10, 20), Some(HitTarget::Pane(Pane::Sidebar))));
+        assert!(matches!(
+            map.hit_test(10, 20),
+            Some(HitTarget::Pane(Pane::Sidebar))
+        ));
         assert_eq!(map.hit_pane(10, 20), Some(Pane::Sidebar));
     }
 }

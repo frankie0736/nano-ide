@@ -10,8 +10,9 @@ pub enum NodeKind {
 
 pub struct FileNode {
     pub name: String,
-    pub path: PathBuf,         // absolute path
-    pub ws_path: String,       // workspace-relative, for WsPath construction
+    #[allow(dead_code)]
+    pub path: PathBuf, // absolute path
+    pub ws_path: String, // workspace-relative, for WsPath construction
     pub kind: NodeKind,
     pub children: Vec<FileNode>,
     pub expanded: bool,
@@ -160,13 +161,6 @@ impl FileTree {
         })
     }
 
-    /// Get the WsPath of any selected entry (file or dir).
-    pub fn selected_entry_ws_path(&self) -> Option<WsPath> {
-        self.flat.get(self.selected).and_then(|entry| {
-            WsPath::new(&entry.ws_path).ok()
-        })
-    }
-
     /// Ensure selected item is visible within the viewport.
     pub fn ensure_visible(&mut self, viewport_height: usize) {
         if viewport_height == 0 {
@@ -278,7 +272,10 @@ mod tests {
         let tree = make_tree();
         let names: Vec<&str> = tree.flat.iter().map(|e| e.name.as_str()).collect();
         // cmd (collapsed), internal (expanded with 2 children), go.mod
-        assert_eq!(names, vec!["cmd", "internal", "exec.go", "parse.go", "go.mod"]);
+        assert_eq!(
+            names,
+            vec!["cmd", "internal", "exec.go", "parse.go", "go.mod"]
+        );
     }
 
     #[test]
@@ -288,13 +285,19 @@ mod tests {
         tree.selected = 0;
         tree.expand_or_enter();
         let names: Vec<&str> = tree.flat.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["cmd", "main.go", "internal", "exec.go", "parse.go", "go.mod"]);
+        assert_eq!(
+            names,
+            vec!["cmd", "main.go", "internal", "exec.go", "parse.go", "go.mod"]
+        );
 
         // Collapse "cmd" again
         tree.selected = 0;
         tree.toggle_selected();
         let names: Vec<&str> = tree.flat.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["cmd", "internal", "exec.go", "parse.go", "go.mod"]);
+        assert_eq!(
+            names,
+            vec!["cmd", "internal", "exec.go", "parse.go", "go.mod"]
+        );
     }
 
     #[test]

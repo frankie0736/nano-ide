@@ -1,6 +1,6 @@
-use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::text::Line;
+use std::path::PathBuf;
 
 use crate::files;
 use crate::git;
@@ -36,10 +36,18 @@ enum PreviewMode {
     Diff,
 }
 
+/// A single row in side-by-side diff.
+pub struct DiffRow {
+    pub left: Line<'static>,
+    pub right: Line<'static>,
+}
+
 pub struct PreviewCache {
     cached_for: Option<WsPath>,
     cached_mode: PreviewMode,
     pub lines: Vec<Line<'static>>,
+    /// Side-by-side diff rows (only populated when mode is Diff).
+    pub diff_rows: Vec<DiffRow>,
     pub scroll: usize,
     pub total_lines: usize,
 }
@@ -50,6 +58,7 @@ impl PreviewCache {
             cached_for: None,
             cached_mode: PreviewMode::FileContent,
             lines: Vec::new(),
+            diff_rows: Vec::new(),
             scroll: 0,
             total_lines: 0,
         }
@@ -70,25 +79,73 @@ impl PreviewCache {
     }
 
     /// Always replace diff content — diff can change for the same path after stage/unstage.
+    /// Builds side-by-side diff rows.
     pub fn load_diff(&mut self, ws_path: &WsPath, diff_text: &str) {
-        let lines: Vec<Line<'static>> = diff_text
-            .lines()
-            .map(|line| {
-                use ratatui::style::{Color, Style};
-                use ratatui::text::Span;
-                if line.starts_with('+') {
-                    Line::from(Span::styled(line.to_string(), Style::default().fg(Color::Green)))
-                } else if line.starts_with('-') {
-                    Line::from(Span::styled(line.to_string(), Style::default().fg(Color::Red)))
-                } else if line.starts_with("@@") {
-                    Line::from(Span::styled(line.to_string(), Style::default().fg(Color::Cyan)))
-                } else {
-                    Line::raw(line.to_string())
+        use crate::theme::Theme as T;
+        use ratatui::style::Style;
+        use ratatui::text::Span;
+
+        let mut rows: Vec<DiffRow> = Vec::new();
+        let mut left_buf: Vec<&str> = Vec::new();
+        let mut right_buf: Vec<&str> = Vec::new();
+
+        let flush =
+            |left_buf: &mut Vec<&str>, right_buf: &mut Vec<&str>, rows: &mut Vec<DiffRow>| {
+                let max_len = left_buf.len().max(right_buf.len());
+                for i in 0..max_len {
+                    let left = if i < left_buf.len() {
+                        Line::from(Span::styled(
+                            left_buf[i].to_string(),
+                            Style::default().fg(T::RED),
+                        ))
+                    } else {
+                        Line::raw("")
+                    };
+                    let right = if i < right_buf.len() {
+                        Line::from(Span::styled(
+                            right_buf[i].to_string(),
+                            Style::default().fg(T::GREEN),
+                        ))
+                    } else {
+                        Line::raw("")
+                    };
+                    rows.push(DiffRow { left, right });
                 }
-            })
-            .collect();
-        self.total_lines = lines.len();
-        self.lines = lines;
+                left_buf.clear();
+                right_buf.clear();
+            };
+
+        for line in diff_text.lines() {
+            if line.starts_with("@@")
+                || line.starts_with("===")
+                || line.starts_with("diff ")
+                || line.starts_with("index ")
+                || line.starts_with("---")
+                || line.starts_with("+++")
+            {
+                flush(&mut left_buf, &mut right_buf, &mut rows);
+                rows.push(DiffRow {
+                    left: Line::from(Span::styled(line.to_string(), Style::default().fg(T::BLUE))),
+                    right: Line::raw(""),
+                });
+            } else if let Some(content) = line.strip_prefix('-') {
+                left_buf.push(content);
+            } else if let Some(content) = line.strip_prefix('+') {
+                right_buf.push(content);
+            } else {
+                flush(&mut left_buf, &mut right_buf, &mut rows);
+                let text = line.strip_prefix(' ').unwrap_or(line);
+                rows.push(DiffRow {
+                    left: Line::raw(text.to_string()),
+                    right: Line::raw(text.to_string()),
+                });
+            }
+        }
+        flush(&mut left_buf, &mut right_buf, &mut rows);
+
+        self.total_lines = rows.len();
+        self.diff_rows = rows;
+        self.lines.clear();
         self.cached_for = Some(ws_path.clone());
         self.cached_mode = PreviewMode::Diff;
         self.scroll = 0;
@@ -103,7 +160,12 @@ impl PreviewCache {
         self.load_file(selection, workspace, assets);
     }
 
-    fn load_file(&mut self, selection: &Selection, workspace: &Workspace, assets: &HighlightAssets) {
+    fn load_file(
+        &mut self,
+        selection: &Selection,
+        workspace: &Workspace,
+        assets: &HighlightAssets,
+    ) {
         match selection.ws_path() {
             Some(ws_path) => {
                 let abs = ws_path.to_absolute(workspace.root());
@@ -145,6 +207,10 @@ impl PreviewCache {
             self.scroll = max;
         }
     }
+
+    pub fn is_diff(&self) -> bool {
+        self.cached_mode == PreviewMode::Diff
+    }
 }
 
 /// Git panel state — navigation within the staged/unstaged lists.
@@ -175,7 +241,10 @@ impl GitPanelState {
 
     pub fn rebind_selection(&mut self, entries: &[GitPanelEntry]) {
         if let Some(ref id) = self.selected_id {
-            if let Some(idx) = entries.iter().position(|e| e.path == id.0 && e.is_staged == id.1) {
+            if let Some(idx) = entries
+                .iter()
+                .position(|e| e.path == id.0 && e.is_staged == id.1)
+            {
                 self.selected = idx;
                 return;
             }
@@ -187,7 +256,10 @@ impl GitPanelState {
         }
         if !entries.is_empty() {
             self.selected = self.selected.min(entries.len() - 1);
-            self.selected_id = Some((entries[self.selected].path.clone(), entries[self.selected].is_staged));
+            self.selected_id = Some((
+                entries[self.selected].path.clone(),
+                entries[self.selected].is_staged,
+            ));
         } else {
             self.selected = 0;
             self.selected_id = None;
@@ -196,7 +268,9 @@ impl GitPanelState {
 
     /// Ensure selected_row (in display space) is visible.
     pub fn ensure_visible(&mut self, viewport_height: usize) {
-        if viewport_height == 0 { return; }
+        if viewport_height == 0 {
+            return;
+        }
         if self.selected_row < self.scroll_offset {
             self.scroll_offset = self.selected_row;
         } else if self.selected_row >= self.scroll_offset + viewport_height {
@@ -223,18 +297,35 @@ pub enum GitRow {
 /// Build the unified display row list, updating total_rows and selected_row.
 pub fn build_git_rows(entries: &[GitPanelEntry], state: &mut GitPanelState) -> Vec<GitRow> {
     let mut rows = Vec::new();
-    let staged: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| e.is_staged).map(|(i, _)| i).collect();
+    let staged: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.is_staged)
+        .map(|(i, _)| i)
+        .collect();
     if !staged.is_empty() {
         rows.push(GitRow::Header(format!("Staged ({})", staged.len())));
-        for i in staged { rows.push(GitRow::Entry(i)); }
+        for i in staged {
+            rows.push(GitRow::Entry(i));
+        }
     }
-    let unstaged: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| !e.is_staged).map(|(i, _)| i).collect();
+    let unstaged: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.is_staged)
+        .map(|(i, _)| i)
+        .collect();
     if !unstaged.is_empty() {
         rows.push(GitRow::Header(format!("Changes ({})", unstaged.len())));
-        for i in unstaged { rows.push(GitRow::Entry(i)); }
+        for i in unstaged {
+            rows.push(GitRow::Entry(i));
+        }
     }
     state.total_rows = rows.len();
-    state.selected_row = rows.iter().position(|r| matches!(r, GitRow::Entry(i) if *i == state.selected)).unwrap_or(0);
+    state.selected_row = rows
+        .iter()
+        .position(|r| matches!(r, GitRow::Entry(i) if *i == state.selected))
+        .unwrap_or(0);
     rows
 }
 
@@ -283,15 +374,33 @@ impl App {
     }
 
     // --- Getters ---
-    pub fn active_tab(&self) -> SidebarTab { self.active_tab }
-    pub fn focus(&self) -> Focus { self.focus }
-    pub fn workspace(&self) -> &Workspace { &self.workspace }
-    pub fn selection(&self) -> &Selection { &self.selection }
-    pub fn hit_map_mut(&mut self) -> &mut HitMap { &mut self.hit_map }
-    pub fn file_tree(&self) -> &FileTree { &self.file_tree }
-    pub fn file_tree_mut(&mut self) -> &mut FileTree { &mut self.file_tree }
-    pub fn preview(&self) -> &PreviewCache { &self.preview }
-    pub fn preview_mut(&mut self) -> &mut PreviewCache { &mut self.preview }
+    pub fn active_tab(&self) -> SidebarTab {
+        self.active_tab
+    }
+    pub fn focus(&self) -> Focus {
+        self.focus
+    }
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+    pub fn selection(&self) -> &Selection {
+        &self.selection
+    }
+    pub fn hit_map_mut(&mut self) -> &mut HitMap {
+        &mut self.hit_map
+    }
+    pub fn file_tree(&self) -> &FileTree {
+        &self.file_tree
+    }
+    pub fn file_tree_mut(&mut self) -> &mut FileTree {
+        &mut self.file_tree
+    }
+    pub fn preview(&self) -> &PreviewCache {
+        &self.preview
+    }
+    pub fn preview_mut(&mut self) -> &mut PreviewCache {
+        &mut self.preview
+    }
 
     // --- Git helpers ---
 
@@ -324,10 +433,18 @@ impl App {
         };
         let mut entries = Vec::new();
         for (path, status) in snap.staged_entries() {
-            entries.push(GitPanelEntry { path, status, is_staged: true });
+            entries.push(GitPanelEntry {
+                path,
+                status,
+                is_staged: true,
+            });
         }
         for (path, status) in snap.unstaged_entries() {
-            entries.push(GitPanelEntry { path, status, is_staged: false });
+            entries.push(GitPanelEntry {
+                path,
+                status,
+                is_staged: false,
+            });
         }
         entries
     }
@@ -423,7 +540,8 @@ impl App {
     /// Called after returning from $EDITOR. Refreshes preview and git state.
     pub fn on_editor_return(&mut self) {
         // Force preview reload (file may have changed)
-        self.preview.force_refresh(&self.selection, &self.workspace, &self.highlight);
+        self.preview
+            .force_refresh(&self.selection, &self.workspace, &self.highlight);
         // Refresh git snapshot (file changes may affect status)
         self.refresh_snapshot();
     }
@@ -437,12 +555,17 @@ impl App {
             self.selection = new_sel;
         }
         self.file_tree.ensure_visible(self.sidebar_viewport_height);
-        self.preview.update_file_content(&self.selection, &self.workspace, &self.highlight);
+        self.preview
+            .update_file_content(&self.selection, &self.workspace, &self.highlight);
     }
 
     pub fn select_tree_entry(&mut self, index: usize) {
         if index < self.file_tree.flat.len() {
             self.file_tree.selected = index;
+            // Click on a directory: toggle expand/collapse
+            if self.file_tree.flat[index].kind == crate::model::file_tree::NodeKind::Dir {
+                self.file_tree.toggle_selected();
+            }
             self.sync_selection_from_tree();
         }
     }
@@ -451,16 +574,16 @@ impl App {
         let entries = self.git_entries();
         if index < entries.len() {
             self.git_panel.selected = index;
-            self.git_panel.selected_id = Some((entries[index].path.clone(), entries[index].is_staged));
+            self.git_panel.selected_id =
+                Some((entries[index].path.clone(), entries[index].is_staged));
             self.sync_git_rows_and_visible();
             self.sync_git_preview();
         }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && (key.code == KeyCode::Char('q') || key.code == KeyCode::Char('Q'))
-        {
+        // q → quit (not when commit input is focused)
+        if key.code == KeyCode::Char('q') && key.modifiers.is_empty() {
             return Action::Quit;
         }
 
@@ -471,8 +594,14 @@ impl App {
 
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
-                KeyCode::Char('1') => { self.set_tab(SidebarTab::Explorer); return Action::None; }
-                KeyCode::Char('2') => { self.set_tab(SidebarTab::Git); return Action::None; }
+                KeyCode::Char('1') => {
+                    self.set_tab(SidebarTab::Explorer);
+                    return Action::None;
+                }
+                KeyCode::Char('2') => {
+                    self.set_tab(SidebarTab::Git);
+                    return Action::None;
+                }
                 _ => {}
             }
         }
@@ -518,46 +647,61 @@ impl App {
 
     fn handle_sidebar_key(&mut self, key: KeyEvent) -> Action {
         match self.active_tab {
-            SidebarTab::Explorer => {
-                match key.code {
-                    KeyCode::Up => { self.file_tree.move_up(); self.sync_selection_from_tree(); }
-                    KeyCode::Down => { self.file_tree.move_down(); self.sync_selection_from_tree(); }
-                    KeyCode::Left => { self.file_tree.collapse_or_parent(); self.sync_selection_from_tree(); }
-                    KeyCode::Right => { self.file_tree.expand_or_enter(); self.sync_selection_from_tree(); }
-                    KeyCode::Enter => { self.file_tree.toggle_selected(); self.sync_selection_from_tree(); }
-                    _ => {}
+            SidebarTab::Explorer => match key.code {
+                KeyCode::Up => {
+                    self.file_tree.move_up();
+                    self.sync_selection_from_tree();
                 }
-            }
-            SidebarTab::Git => {
-                match key.code {
-                    KeyCode::Up => {
-                        if self.git_panel.selected > 0 {
-                            self.git_panel.selected -= 1;
-                            let entries = self.git_entries();
-                            self.git_panel.selected_id = entries.get(self.git_panel.selected).map(|e| (e.path.clone(), e.is_staged));
-                            self.sync_git_rows_and_visible();
-                            self.sync_git_preview();
-                        }
-                    }
-                    KeyCode::Down => {
-                        let len = self.git_entries().len();
-                        if self.git_panel.selected + 1 < len {
-                            self.git_panel.selected += 1;
-                            let entries = self.git_entries();
-                            self.git_panel.selected_id = entries.get(self.git_panel.selected).map(|e| (e.path.clone(), e.is_staged));
-                            self.sync_git_rows_and_visible();
-                            self.sync_git_preview();
-                        }
-                    }
-                    KeyCode::Char('s') | KeyCode::Char('u') => {
-                        self.toggle_stage_selected();
-                    }
-                    KeyCode::Char('c') => {
-                        self.git_panel.input_focused = true;
-                    }
-                    _ => {}
+                KeyCode::Down => {
+                    self.file_tree.move_down();
+                    self.sync_selection_from_tree();
                 }
-            }
+                KeyCode::Left => {
+                    self.file_tree.collapse_or_parent();
+                    self.sync_selection_from_tree();
+                }
+                KeyCode::Right => {
+                    self.file_tree.expand_or_enter();
+                    self.sync_selection_from_tree();
+                }
+                KeyCode::Enter => {
+                    self.file_tree.toggle_selected();
+                    self.sync_selection_from_tree();
+                }
+                _ => {}
+            },
+            SidebarTab::Git => match key.code {
+                KeyCode::Up => {
+                    if self.git_panel.selected > 0 {
+                        self.git_panel.selected -= 1;
+                        let entries = self.git_entries();
+                        self.git_panel.selected_id = entries
+                            .get(self.git_panel.selected)
+                            .map(|e| (e.path.clone(), e.is_staged));
+                        self.sync_git_rows_and_visible();
+                        self.sync_git_preview();
+                    }
+                }
+                KeyCode::Down => {
+                    let len = self.git_entries().len();
+                    if self.git_panel.selected + 1 < len {
+                        self.git_panel.selected += 1;
+                        let entries = self.git_entries();
+                        self.git_panel.selected_id = entries
+                            .get(self.git_panel.selected)
+                            .map(|e| (e.path.clone(), e.is_staged));
+                        self.sync_git_rows_and_visible();
+                        self.sync_git_preview();
+                    }
+                }
+                KeyCode::Char('s') | KeyCode::Char('u') => {
+                    self.toggle_stage_selected();
+                }
+                KeyCode::Char('c') => {
+                    self.git_panel.input_focused = true;
+                }
+                _ => {}
+            },
         }
         Action::None
     }
@@ -580,41 +724,62 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(target) = self.hit_map.hit_test(mouse.column, mouse.row).cloned() {
                     match target {
-                        HitTarget::SidebarTab(tab) => { self.set_tab(tab); }
-                        HitTarget::TreeEntry(index) => { self.select_tree_entry(index); }
-                        HitTarget::GitEntry(index) => { self.select_git_entry(index); }
-                        HitTarget::CommitInput => { self.git_panel.input_focused = true; }
-                        HitTarget::CommitButton => { self.do_commit(); }
-                        HitTarget::Pane(Pane::Sidebar) => { self.focus = Focus::Sidebar; }
-                        HitTarget::Pane(Pane::Preview) => { self.focus = Focus::Preview; }
+                        HitTarget::SidebarTab(tab) => {
+                            self.set_tab(tab);
+                        }
+                        HitTarget::TreeEntry(index) => {
+                            self.select_tree_entry(index);
+                        }
+                        HitTarget::GitEntry(index) => {
+                            self.select_git_entry(index);
+                        }
+                        HitTarget::CommitInput => {
+                            self.git_panel.input_focused = true;
+                        }
+                        HitTarget::CommitButton => {
+                            self.do_commit();
+                        }
+                        HitTarget::Pane(Pane::Sidebar) => {
+                            self.focus = Focus::Sidebar;
+                        }
+                        HitTarget::Pane(Pane::Preview) => {
+                            self.focus = Focus::Preview;
+                        }
                     }
                 }
             }
-            MouseEventKind::ScrollUp => {
-                match self.hit_map.hit_pane(mouse.column, mouse.row) {
-                    Some(Pane::Sidebar) => match self.active_tab {
-                        SidebarTab::Explorer => { self.file_tree.scroll_viewport_up(3); }
-                        SidebarTab::Git => {
-                            self.git_panel.scroll_offset = self.git_panel.scroll_offset.saturating_sub(3);
-                        }
-                    },
-                    _ => { self.preview.scroll_up(3); }
+            MouseEventKind::ScrollUp => match self.hit_map.hit_pane(mouse.column, mouse.row) {
+                Some(Pane::Sidebar) => match self.active_tab {
+                    SidebarTab::Explorer => {
+                        self.file_tree.scroll_viewport_up(3);
+                    }
+                    SidebarTab::Git => {
+                        self.git_panel.scroll_offset =
+                            self.git_panel.scroll_offset.saturating_sub(3);
+                    }
+                },
+                _ => {
+                    self.preview.scroll_up(3);
                 }
-            }
-            MouseEventKind::ScrollDown => {
-                match self.hit_map.hit_pane(mouse.column, mouse.row) {
-                    Some(Pane::Sidebar) => match self.active_tab {
-                        SidebarTab::Explorer => {
-                            self.file_tree.scroll_viewport_down(3, self.sidebar_viewport_height);
-                        }
-                        SidebarTab::Git => {
-                            let max = self.git_panel.total_rows.saturating_sub(self.git_list_height);
-                            self.git_panel.scroll_offset = (self.git_panel.scroll_offset + 3).min(max);
-                        }
-                    },
-                    _ => { self.preview.scroll_down(3, vh); }
+            },
+            MouseEventKind::ScrollDown => match self.hit_map.hit_pane(mouse.column, mouse.row) {
+                Some(Pane::Sidebar) => match self.active_tab {
+                    SidebarTab::Explorer => {
+                        self.file_tree
+                            .scroll_viewport_down(3, self.sidebar_viewport_height);
+                    }
+                    SidebarTab::Git => {
+                        let max = self
+                            .git_panel
+                            .total_rows
+                            .saturating_sub(self.git_list_height);
+                        self.git_panel.scroll_offset = (self.git_panel.scroll_offset + 3).min(max);
+                    }
+                },
+                _ => {
+                    self.preview.scroll_down(3, vh);
                 }
-            }
+            },
             _ => {}
         }
         Action::None

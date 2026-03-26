@@ -15,9 +15,9 @@ use std::time::Duration;
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture},
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use ratatui::{Terminal, backend::CrosstermBackend};
+use ratatui::{backend::CrosstermBackend, Terminal};
 
 use app::{Action, App};
 use event::{AppEvent, EventHandler};
@@ -129,7 +129,7 @@ fn run(
                 Action::OpenEditor(_) => {} // mouse doesn't trigger editor
                 Action::None => {}
             },
-            AppEvent::Resize(_, _) => {}
+            AppEvent::Resize => {}
             AppEvent::Tick => {}
         }
     }

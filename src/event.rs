@@ -9,7 +9,7 @@ use crossterm::event::{self, Event as CtEvent, KeyEvent, MouseEvent};
 pub enum AppEvent {
     Key(KeyEvent),
     Mouse(MouseEvent),
-    Resize(u16, u16),
+    Resize,
     Tick,
 }
 
@@ -47,16 +47,14 @@ impl EventHandler {
                         let app_event = match ev {
                             CtEvent::Key(k) => AppEvent::Key(k),
                             CtEvent::Mouse(m) => AppEvent::Mouse(m),
-                            CtEvent::Resize(w, h) => AppEvent::Resize(w, h),
+                            CtEvent::Resize(_, _) => AppEvent::Resize,
                             _ => continue,
                         };
                         if tx.send(app_event).is_err() {
                             break;
                         }
-                    } else {
-                        if tx.send(AppEvent::Tick).is_err() {
-                            break;
-                        }
+                    } else if tx.send(AppEvent::Tick).is_err() {
+                        break;
                     }
                 }
                 Ok(())
@@ -64,7 +62,12 @@ impl EventHandler {
             let _ = run();
         });
 
-        Self { rx, pause_flag, generation, ack_rx }
+        Self {
+            rx,
+            pause_flag,
+            generation,
+            ack_rx,
+        }
     }
 
     pub fn next(&self) -> anyhow::Result<AppEvent> {
