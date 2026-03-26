@@ -73,12 +73,15 @@ impl EventHandler {
     }
 
     /// Pause event polling and WAIT for the worker to confirm it's not in poll/read.
-    /// After this returns, stdin is exclusively available to the caller.
-    pub fn pause(&self) {
+    /// Returns error if ack not received — editor must not be launched in that case.
+    pub fn pause(&self) -> anyhow::Result<()> {
         self.pause_flag.store(true, Ordering::Release);
-        // Wait for worker ack (it may currently be in poll with tick_rate timeout,
-        // so worst case we wait up to tick_rate + epsilon)
-        let _ = self.pause_ack_rx.recv_timeout(Duration::from_secs(2));
+        // Worker checks flag before poll (tick_rate interval), so worst case
+        // we wait tick_rate + worker processing time
+        self.pause_ack_rx
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| anyhow::anyhow!("event thread did not acknowledge pause"))?;
+        Ok(())
     }
 
     /// Resume event polling. Drains any stale events from the channel.

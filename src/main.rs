@@ -102,23 +102,24 @@ fn run(
             AppEvent::Key(key) => match app.handle_key(key) {
                 Action::Quit => return Ok(()),
                 Action::OpenEditor(path) => {
-                    // Pause event thread so editor has exclusive stdin
-                    events.pause();
+                    // Pause event thread — only proceed if ack received
+                    if let Err(e) = events.pause() {
+                        eprintln!("cannot open editor: {}", e);
+                    } else {
+                        disable_raw_mode()?;
+                        execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture)?;
 
-                    disable_raw_mode()?;
-                    execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture)?;
+                        if let Err(e) = editor::open_editor(&path) {
+                            eprintln!("editor error: {}", e);
+                        }
 
-                    if let Err(e) = editor::open_editor(&path) {
-                        eprintln!("editor error: {}", e);
+                        enable_raw_mode()?;
+                        execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+                        *terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+
+                        events.resume();
+                        app.on_editor_return();
                     }
-
-                    enable_raw_mode()?;
-                    execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
-                    *terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-
-                    // Resume event thread, drain stale events
-                    events.resume();
-                    app.on_editor_return();
                 }
                 Action::None => {}
             },

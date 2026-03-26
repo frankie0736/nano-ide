@@ -1,17 +1,19 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Open a file in $EDITOR via shell execution.
-/// Delegates to `sh -c "$EDITOR <path>"` so that $EDITOR values with
-/// arguments, quoted paths, or shell features work correctly.
-/// Falls back to "vi" if $EDITOR is unset.
+/// Open a file in $EDITOR via shell.
+/// $EDITOR is interpreted by shell; the file path is passed as $1 (positional arg),
+/// never interpolated into the command string. Safe against shell injection.
 pub fn open_editor(path: &Path) -> anyhow::Result<()> {
     let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".to_string());
-    let path_str = path.to_string_lossy();
 
+    // sh -c '<editor> "$1"' _ <path>
+    // $1 receives the path as a proper argv element, no shell expansion
     let status = Command::new("sh")
         .arg("-c")
-        .arg(format!("{} \"{}\"", editor, path_str))
+        .arg(format!("{} \"$1\"", editor))
+        .arg("_") // $0 placeholder
+        .arg(path) // $1 = file path
         .status()?;
 
     if !status.success() {
