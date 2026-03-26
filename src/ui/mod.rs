@@ -168,7 +168,7 @@ fn draw_explorer(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(list, inner);
 }
 
-fn draw_git_placeholder(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
     let focus_style = if matches!(app.focus(), Focus::Sidebar) {
         Style::default().fg(Color::Cyan)
     } else {
@@ -178,9 +178,146 @@ fn draw_git_placeholder(frame: &mut Frame, app: &App, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(focus_style)
-        .title(" Git (Phase 4) ");
+        .title(" Git ");
 
+    let inner = block.inner(area);
     frame.render_widget(block, area);
+
+    if inner.height < 4 {
+        return;
+    }
+
+    // Commit input
+    let input_area = Rect::new(inner.x, inner.y, inner.width, 1);
+    let input_style = if app.git_panel.input_focused {
+        Style::default().fg(Color::White).bg(Color::DarkGray)
+    } else {
+        Style::default().fg(Color::DarkGray)
+    };
+    let input_text = if app.git_panel.commit_message.is_empty() && !app.git_panel.input_focused {
+        "Press 'c' to type commit message...".to_string()
+    } else {
+        app.git_panel.commit_message.clone()
+    };
+    let input = Paragraph::new(input_text).style(input_style);
+    frame.render_widget(input, input_area);
+    app.hit_map_mut().push(input_area, HitTarget::CommitInput);
+
+    // Commit button
+    let btn_area = Rect::new(inner.x, inner.y + 1, inner.width.min(20), 1);
+    let btn_style = if app.git_panel.commit_message.trim().is_empty() {
+        Style::default().fg(Color::DarkGray)
+    } else {
+        Style::default().fg(Color::Black).bg(Color::Cyan)
+    };
+    let btn = Paragraph::new(" Commit ").style(btn_style);
+    frame.render_widget(btn, btn_area);
+    app.hit_map_mut().push(btn_area, HitTarget::CommitButton);
+
+    // Git entries list
+    let list_start_y = inner.y + 3;
+    let list_height = inner.height.saturating_sub(3) as usize;
+
+    let entries = app.git_entries();
+    let selected = app.git_panel.selected;
+
+    // Render section headers and entries
+    let mut staged_entries: Vec<(usize, String, &str, bool)> = Vec::new();
+    let mut unstaged_entries: Vec<(usize, String, &str, bool)> = Vec::new();
+
+    for (i, entry) in entries.iter().enumerate() {
+        let label = entry.status.label();
+        if entry.is_staged {
+            staged_entries.push((i, entry.path.clone(), label, i == selected));
+        } else {
+            unstaged_entries.push((i, entry.path.clone(), label, i == selected));
+        }
+    }
+
+    let mut items: Vec<ListItem> = Vec::new();
+    let mut hit_indices: Vec<Option<usize>> = Vec::new();
+
+    // Staged section
+    if !staged_entries.is_empty() {
+        items.push(ListItem::new(Line::from(vec![
+            Span::styled(
+                format!("Staged ({})", staged_entries.len()),
+                Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD),
+            ),
+        ])));
+        hit_indices.push(None);
+
+        for (idx, path, label, is_sel) in &staged_entries {
+            let filename = path.rsplit('/').next().unwrap_or(path);
+            let dir = if path.contains('/') {
+                &path[..path.len() - filename.len()]
+            } else {
+                ""
+            };
+            let line = Line::from(vec![
+                Span::styled(format!(" {} ", label), Style::default().fg(Color::Green)),
+                Span::raw(filename.to_string()),
+                Span::styled(format!(" {}", dir), Style::default().fg(Color::DarkGray)),
+            ]);
+            let item = ListItem::new(line);
+            items.push(if *is_sel {
+                item.style(Style::default().bg(Color::DarkGray))
+            } else {
+                item
+            });
+            hit_indices.push(Some(*idx));
+        }
+    }
+
+    // Unstaged section
+    if !unstaged_entries.is_empty() {
+        items.push(ListItem::new(Line::from(vec![
+            Span::styled(
+                format!("Changes ({})", unstaged_entries.len()),
+                Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD),
+            ),
+        ])));
+        hit_indices.push(None);
+
+        for (idx, path, label, is_sel) in &unstaged_entries {
+            let filename = path.rsplit('/').next().unwrap_or(path);
+            let dir = if path.contains('/') {
+                &path[..path.len() - filename.len()]
+            } else {
+                ""
+            };
+            let status_color = match *label {
+                "M" => Color::Yellow,
+                "U" => Color::Green,
+                "D" => Color::Red,
+                _ => Color::White,
+            };
+            let line = Line::from(vec![
+                Span::styled(format!(" {} ", label), Style::default().fg(status_color)),
+                Span::raw(filename.to_string()),
+                Span::styled(format!(" {}", dir), Style::default().fg(Color::DarkGray)),
+            ]);
+            let item = ListItem::new(line);
+            items.push(if *is_sel {
+                item.style(Style::default().bg(Color::DarkGray))
+            } else {
+                item
+            });
+            hit_indices.push(Some(*idx));
+        }
+    }
+
+    // Register hit targets
+    let list_area = Rect::new(inner.x, list_start_y, inner.width, list_height as u16);
+    for (row, maybe_idx) in hit_indices.iter().enumerate().take(list_height) {
+        if let Some(idx) = maybe_idx {
+            let row_rect = Rect::new(list_area.x, list_area.y + row as u16, list_area.width, 1);
+            app.hit_map_mut().push(row_rect, HitTarget::GitEntry(*idx));
+        }
+    }
+
+    let list = List::new(items).highlight_style(Style::default());
+    frame.render_widget(list, list_area);
 }
 
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -238,7 +375,10 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_statusbar(frame: &mut Frame, app: &App, area: Rect) {
-    let branch = if app.workspace().is_git() { "main" } else { "no git" };
+    let branch = match &app.snapshot {
+        Some(snap) => snap.branch.as_str(),
+        None => "no git",
+    };
 
     let file_info = match app.selection().ws_path() {
         Some(p) => p.to_string(),

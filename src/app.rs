@@ -2,8 +2,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::text::Line;
 
 use crate::files;
+use crate::git;
 use crate::highlight::HighlightAssets;
 use crate::model::file_tree::FileTree;
+use crate::model::repo_snapshot::RepoSnapshot;
 use crate::model::selection::{Selection, WsPath};
 use crate::model::workspace::Workspace;
 use crate::ui::hit::{HitMap, HitTarget, Pane};
@@ -20,15 +22,21 @@ pub enum Focus {
     Preview,
 }
 
-/// Side effects requested by update(), executed by the main loop.
 pub enum Action {
     None,
     Quit,
 }
 
-/// Cached preview content, invalidated when selection changes or on explicit refresh.
+/// What the preview pane is showing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PreviewMode {
+    FileContent,
+    Diff,
+}
+
 pub struct PreviewCache {
     cached_for: Option<WsPath>,
+    cached_mode: PreviewMode,
     pub lines: Vec<Line<'static>>,
     pub scroll: usize,
     pub total_lines: usize,
@@ -38,13 +46,14 @@ impl PreviewCache {
     pub fn empty() -> Self {
         Self {
             cached_for: None,
+            cached_mode: PreviewMode::FileContent,
             lines: Vec::new(),
             scroll: 0,
             total_lines: 0,
         }
     }
 
-    pub fn update_if_needed(
+    pub fn update_file_content(
         &mut self,
         selection: &Selection,
         workspace: &Workspace,
@@ -52,25 +61,49 @@ impl PreviewCache {
     ) {
         let current = selection.ws_path();
         let cached = self.cached_for.as_ref();
-
-        if current == cached {
+        if current == cached && self.cached_mode == PreviewMode::FileContent {
             return;
         }
-
-        self.load(selection, workspace, assets);
+        self.load_file(selection, workspace, assets);
     }
 
-    /// Force reload from disk (used after external editor returns).
+    pub fn load_diff(&mut self, ws_path: &WsPath, diff_text: &str) {
+        if Some(ws_path) == self.cached_for.as_ref() && self.cached_mode == PreviewMode::Diff {
+            return;
+        }
+        let lines: Vec<Line<'static>> = diff_text
+            .lines()
+            .map(|line| {
+                use ratatui::style::{Color, Style};
+                use ratatui::text::Span;
+                if line.starts_with('+') {
+                    Line::from(Span::styled(line.to_string(), Style::default().fg(Color::Green)))
+                } else if line.starts_with('-') {
+                    Line::from(Span::styled(line.to_string(), Style::default().fg(Color::Red)))
+                } else if line.starts_with("@@") {
+                    Line::from(Span::styled(line.to_string(), Style::default().fg(Color::Cyan)))
+                } else {
+                    Line::raw(line.to_string())
+                }
+            })
+            .collect();
+        self.total_lines = lines.len();
+        self.lines = lines;
+        self.cached_for = Some(ws_path.clone());
+        self.cached_mode = PreviewMode::Diff;
+        self.scroll = 0;
+    }
+
     pub fn force_refresh(
         &mut self,
         selection: &Selection,
         workspace: &Workspace,
         assets: &HighlightAssets,
     ) {
-        self.load(selection, workspace, assets);
+        self.load_file(selection, workspace, assets);
     }
 
-    fn load(&mut self, selection: &Selection, workspace: &Workspace, assets: &HighlightAssets) {
+    fn load_file(&mut self, selection: &Selection, workspace: &Workspace, assets: &HighlightAssets) {
         match selection.ws_path() {
             Some(ws_path) => {
                 let abs = ws_path.to_absolute(workspace.root());
@@ -79,12 +112,14 @@ impl PreviewCache {
                         self.lines = assets.highlight(&content, ws_path.as_str());
                         self.total_lines = self.lines.len();
                         self.cached_for = Some(ws_path.clone());
+                        self.cached_mode = PreviewMode::FileContent;
                         self.scroll = 0;
                     }
                     Err(e) => {
                         self.lines = vec![Line::raw(format!("Error reading file: {}", e))];
                         self.total_lines = 1;
                         self.cached_for = Some(ws_path.clone());
+                        self.cached_mode = PreviewMode::FileContent;
                         self.scroll = 0;
                     }
                 }
@@ -104,11 +139,29 @@ impl PreviewCache {
         self.scroll = (self.scroll + lines).min(max);
     }
 
-    /// Clamp scroll to valid range for current viewport height.
     pub fn clamp_scroll(&mut self, viewport_height: usize) {
         let max = self.total_lines.saturating_sub(viewport_height);
         if self.scroll > max {
             self.scroll = max;
+        }
+    }
+}
+
+/// Git panel state — navigation within the staged/unstaged lists.
+pub struct GitPanelState {
+    pub selected: usize,
+    pub commit_message: String,
+    pub input_focused: bool,
+    pub scroll_offset: usize,
+}
+
+impl GitPanelState {
+    pub fn new() -> Self {
+        Self {
+            selected: 0,
+            commit_message: String::new(),
+            input_focused: false,
+            scroll_offset: 0,
         }
     }
 }
@@ -122,13 +175,20 @@ pub struct App {
     file_tree: FileTree,
     preview: PreviewCache,
     highlight: HighlightAssets,
-    /// Set by the renderer each frame so scroll clamping uses real dimensions.
+    pub snapshot: Option<RepoSnapshot>,
+    pub git_panel: GitPanelState,
     pub preview_viewport_height: usize,
     pub sidebar_viewport_height: usize,
 }
 
 impl App {
     pub fn new(workspace: Workspace, file_tree: FileTree, highlight: HighlightAssets) -> Self {
+        let snapshot = if let Workspace::GitRepo { ref repo, .. } = workspace {
+            git::load_snapshot(repo).ok()
+        } else {
+            None
+        };
+
         let mut app = Self {
             active_tab: SidebarTab::Explorer,
             focus: Focus::Sidebar,
@@ -138,49 +198,102 @@ impl App {
             file_tree,
             preview: PreviewCache::empty(),
             highlight,
+            snapshot,
+            git_panel: GitPanelState::new(),
             preview_viewport_height: 40,
             sidebar_viewport_height: 40,
         };
-        // Sync selection from tree on construction so initial state is consistent
         app.sync_selection_from_tree();
         app
     }
 
     // --- Getters ---
-    pub fn active_tab(&self) -> SidebarTab {
-        self.active_tab
+    pub fn active_tab(&self) -> SidebarTab { self.active_tab }
+    pub fn focus(&self) -> Focus { self.focus }
+    pub fn workspace(&self) -> &Workspace { &self.workspace }
+    pub fn selection(&self) -> &Selection { &self.selection }
+    pub fn hit_map_mut(&mut self) -> &mut HitMap { &mut self.hit_map }
+    pub fn file_tree(&self) -> &FileTree { &self.file_tree }
+    pub fn file_tree_mut(&mut self) -> &mut FileTree { &mut self.file_tree }
+    pub fn preview(&self) -> &PreviewCache { &self.preview }
+    pub fn preview_mut(&mut self) -> &mut PreviewCache { &mut self.preview }
+
+    // --- Git helpers ---
+
+    /// Refresh RepoSnapshot from git2. Call after stage/unstage/commit.
+    pub fn refresh_snapshot(&mut self) {
+        if let Workspace::GitRepo { ref repo, .. } = self.workspace {
+            self.snapshot = git::load_snapshot(repo).ok();
+        }
     }
 
-    pub fn focus(&self) -> Focus {
-        self.focus
+    /// Get the combined git entry list: staged first, then unstaged.
+    pub fn git_entries(&self) -> Vec<GitPanelEntry> {
+        let snap = match &self.snapshot {
+            Some(s) => s,
+            None => return vec![],
+        };
+        let mut entries = Vec::new();
+        for (path, status) in snap.staged_entries() {
+            entries.push(GitPanelEntry { path, status, is_staged: true });
+        }
+        for (path, status) in snap.unstaged_entries() {
+            entries.push(GitPanelEntry { path, status, is_staged: false });
+        }
+        entries
     }
 
-    pub fn workspace(&self) -> &Workspace {
-        &self.workspace
+    /// Stage or unstage the currently selected git entry.
+    fn toggle_stage_selected(&mut self) {
+        let entries = self.git_entries();
+        if let Some(entry) = entries.get(self.git_panel.selected) {
+            if let Workspace::GitRepo { ref repo, .. } = self.workspace {
+                let result = if entry.is_staged {
+                    git::unstage_file(repo, &entry.path)
+                } else {
+                    git::stage_file(repo, &entry.path)
+                };
+                if result.is_ok() {
+                    self.refresh_snapshot();
+                }
+            }
+        }
     }
 
-    pub fn selection(&self) -> &Selection {
-        &self.selection
+    /// Do commit with current message.
+    fn do_commit(&mut self) {
+        if self.git_panel.commit_message.trim().is_empty() {
+            return;
+        }
+        if let Workspace::GitRepo { ref repo, .. } = self.workspace {
+            let msg = self.git_panel.commit_message.clone();
+            if git::commit(repo, &msg).is_ok() {
+                self.git_panel.commit_message.clear();
+                self.refresh_snapshot();
+            }
+        }
     }
 
-    pub fn hit_map_mut(&mut self) -> &mut HitMap {
-        &mut self.hit_map
-    }
-
-    pub fn file_tree(&self) -> &FileTree {
-        &self.file_tree
-    }
-
-    pub fn file_tree_mut(&mut self) -> &mut FileTree {
-        &mut self.file_tree
-    }
-
-    pub fn preview(&self) -> &PreviewCache {
-        &self.preview
-    }
-
-    pub fn preview_mut(&mut self) -> &mut PreviewCache {
-        &mut self.preview
+    /// Sync diff preview for git panel's selected entry.
+    fn sync_git_preview(&mut self) {
+        let entries = self.git_entries();
+        if let Some(entry) = entries.get(self.git_panel.selected) {
+            let ws_path = match WsPath::new(&entry.path) {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+            if let Workspace::GitRepo { ref repo, .. } = self.workspace {
+                let diff_result = if entry.is_staged {
+                    git::get_staged_diff(repo, &entry.path)
+                } else {
+                    git::get_diff(repo, &entry.path)
+                };
+                if let Ok(diff_text) = diff_result {
+                    self.selection = Selection::File(ws_path.clone());
+                    self.preview.load_diff(&ws_path, &diff_text);
+                }
+            }
+        }
     }
 
     // --- Invariant-preserving mutations ---
@@ -189,7 +302,19 @@ impl App {
         if tab == SidebarTab::Git && !self.workspace.is_git() {
             return;
         }
+        let prev = self.active_tab;
         self.active_tab = tab;
+
+        // Sync preview on tab switch
+        if prev != tab {
+            match tab {
+                SidebarTab::Explorer => self.sync_selection_from_tree(),
+                SidebarTab::Git => {
+                    self.refresh_snapshot();
+                    self.sync_git_preview();
+                }
+            }
+        }
     }
 
     pub fn toggle_focus(&mut self) {
@@ -199,8 +324,6 @@ impl App {
         };
     }
 
-    /// Update selection from file tree's current position.
-    /// This is the bridge: tree selection → Selection → preview derivation.
     fn sync_selection_from_tree(&mut self) {
         let new_sel = match self.file_tree.selected_ws_path() {
             Some(ws) => Selection::File(ws),
@@ -209,16 +332,22 @@ impl App {
         if new_sel != self.selection {
             self.selection = new_sel;
         }
-        // Ensure selected row is visible after selection change
         self.file_tree.ensure_visible(self.sidebar_viewport_height);
-        self.preview.update_if_needed(&self.selection, &self.workspace, &self.highlight);
+        self.preview.update_file_content(&self.selection, &self.workspace, &self.highlight);
     }
 
-    /// Select a tree entry by flat index (from mouse click).
     pub fn select_tree_entry(&mut self, index: usize) {
         if index < self.file_tree.flat.len() {
             self.file_tree.selected = index;
             self.sync_selection_from_tree();
+        }
+    }
+
+    pub fn select_git_entry(&mut self, index: usize) {
+        let entries = self.git_entries();
+        if index < entries.len() {
+            self.git_panel.selected = index;
+            self.sync_git_preview();
         }
     }
 
@@ -229,16 +358,15 @@ impl App {
             return Action::Quit;
         }
 
+        // If commit input is focused, handle text input
+        if self.git_panel.input_focused {
+            return self.handle_commit_input(key);
+        }
+
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
-                KeyCode::Char('1') => {
-                    self.set_tab(SidebarTab::Explorer);
-                    return Action::None;
-                }
-                KeyCode::Char('2') => {
-                    self.set_tab(SidebarTab::Git);
-                    return Action::None;
-                }
+                KeyCode::Char('1') => { self.set_tab(SidebarTab::Explorer); return Action::None; }
+                KeyCode::Char('2') => { self.set_tab(SidebarTab::Git); return Action::None; }
                 _ => {}
             }
         }
@@ -254,35 +382,61 @@ impl App {
         }
     }
 
+    fn handle_commit_input(&mut self, key: KeyEvent) -> Action {
+        match key.code {
+            KeyCode::Esc => {
+                self.git_panel.input_focused = false;
+            }
+            KeyCode::Enter => {
+                self.git_panel.input_focused = false;
+                self.do_commit();
+            }
+            KeyCode::Backspace => {
+                self.git_panel.commit_message.pop();
+            }
+            KeyCode::Char(c) => {
+                self.git_panel.commit_message.push(c);
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
     fn handle_sidebar_key(&mut self, key: KeyEvent) -> Action {
         match self.active_tab {
             SidebarTab::Explorer => {
                 match key.code {
-                    KeyCode::Up => {
-                        self.file_tree.move_up();
-                        self.sync_selection_from_tree();
-                    }
-                    KeyCode::Down => {
-                        self.file_tree.move_down();
-                        self.sync_selection_from_tree();
-                    }
-                    KeyCode::Left => {
-                        self.file_tree.collapse_or_parent();
-                        self.sync_selection_from_tree();
-                    }
-                    KeyCode::Right => {
-                        self.file_tree.expand_or_enter();
-                        self.sync_selection_from_tree();
-                    }
-                    KeyCode::Enter => {
-                        self.file_tree.toggle_selected();
-                        self.sync_selection_from_tree();
-                    }
+                    KeyCode::Up => { self.file_tree.move_up(); self.sync_selection_from_tree(); }
+                    KeyCode::Down => { self.file_tree.move_down(); self.sync_selection_from_tree(); }
+                    KeyCode::Left => { self.file_tree.collapse_or_parent(); self.sync_selection_from_tree(); }
+                    KeyCode::Right => { self.file_tree.expand_or_enter(); self.sync_selection_from_tree(); }
+                    KeyCode::Enter => { self.file_tree.toggle_selected(); self.sync_selection_from_tree(); }
                     _ => {}
                 }
             }
             SidebarTab::Git => {
-                // Phase 4
+                match key.code {
+                    KeyCode::Up => {
+                        if self.git_panel.selected > 0 {
+                            self.git_panel.selected -= 1;
+                            self.sync_git_preview();
+                        }
+                    }
+                    KeyCode::Down => {
+                        let len = self.git_entries().len();
+                        if self.git_panel.selected + 1 < len {
+                            self.git_panel.selected += 1;
+                            self.sync_git_preview();
+                        }
+                    }
+                    KeyCode::Char('s') | KeyCode::Char('u') => {
+                        self.toggle_stage_selected();
+                    }
+                    KeyCode::Char('c') => {
+                        self.git_panel.input_focused = true;
+                    }
+                    _ => {}
+                }
             }
         }
         Action::None
@@ -306,30 +460,20 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(target) = self.hit_map.hit_test(mouse.column, mouse.row).cloned() {
                     match target {
-                        HitTarget::SidebarTab(tab) => {
-                            self.set_tab(tab);
-                        }
-                        HitTarget::TreeEntry(index) => {
-                            self.select_tree_entry(index);
-                        }
-                        HitTarget::Pane(Pane::Sidebar) => {
-                            self.focus = Focus::Sidebar;
-                        }
-                        HitTarget::Pane(Pane::Preview) => {
-                            self.focus = Focus::Preview;
-                        }
+                        HitTarget::SidebarTab(tab) => { self.set_tab(tab); }
+                        HitTarget::TreeEntry(index) => { self.select_tree_entry(index); }
+                        HitTarget::GitEntry(index) => { self.select_git_entry(index); }
+                        HitTarget::CommitInput => { self.git_panel.input_focused = true; }
+                        HitTarget::CommitButton => { self.do_commit(); }
+                        HitTarget::Pane(Pane::Sidebar) => { self.focus = Focus::Sidebar; }
+                        HitTarget::Pane(Pane::Preview) => { self.focus = Focus::Preview; }
                     }
                 }
             }
             MouseEventKind::ScrollUp => {
                 match self.hit_map.hit_pane(mouse.column, mouse.row) {
-                    Some(Pane::Sidebar) => {
-                        // Scroll sidebar viewport without changing selection
-                        self.file_tree.scroll_viewport_up(3);
-                    }
-                    _ => {
-                        self.preview.scroll_up(3);
-                    }
+                    Some(Pane::Sidebar) => { self.file_tree.scroll_viewport_up(3); }
+                    _ => { self.preview.scroll_up(3); }
                 }
             }
             MouseEventKind::ScrollDown => {
@@ -337,15 +481,20 @@ impl App {
                     Some(Pane::Sidebar) => {
                         self.file_tree.scroll_viewport_down(3, self.sidebar_viewport_height);
                     }
-                    _ => {
-                        self.preview.scroll_down(3, vh);
-                    }
+                    _ => { self.preview.scroll_down(3, vh); }
                 }
             }
             _ => {}
         }
         Action::None
     }
+}
+
+/// A single entry in the git panel list.
+pub struct GitPanelEntry {
+    pub path: String,
+    pub status: crate::model::repo_snapshot::FileStatus,
+    pub is_staged: bool,
 }
 
 #[cfg(test)]
@@ -418,8 +567,13 @@ mod tests {
     #[test]
     fn constructor_syncs_selection_when_first_entry_is_file() {
         let app = app_with_file();
-        // First flat entry is "hello.txt" (a file), so selection should be populated
         assert!(app.selection().ws_path().is_some());
         assert_eq!(app.selection().ws_path().unwrap().as_str(), "hello.txt");
+    }
+
+    #[test]
+    fn git_entries_empty_for_plain_dir() {
+        let app = plain_dir_app();
+        assert!(app.git_entries().is_empty());
     }
 }

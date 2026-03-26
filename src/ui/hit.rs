@@ -16,6 +16,9 @@ pub enum HitTarget {
     Pane(Pane),
     SidebarTab(SidebarTab),
     TreeEntry(usize),
+    GitEntry(usize),
+    CommitButton,
+    CommitInput,
 }
 
 /// Produced by each render pass. Maps screen regions to semantic targets.

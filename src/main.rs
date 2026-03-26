@@ -1,6 +1,7 @@
 mod app;
 mod event;
 mod files;
+mod git;
 mod highlight;
 mod model;
 mod ui;
