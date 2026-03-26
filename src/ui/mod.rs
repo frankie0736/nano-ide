@@ -6,7 +6,7 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, Paragraph, Tabs},
 };
 
-use crate::app::{App, Focus, SidebarTab};
+use crate::app::{App, Focus, GitRow, SidebarTab, build_git_rows};
 use crate::model::file_tree::NodeKind;
 use crate::ui::hit::{HitTarget, Pane};
 
@@ -220,71 +220,54 @@ fn draw_git_placeholder(frame: &mut Frame, app: &mut App, area: Rect) {
     app.git_list_height = list_height;
 
     let entries = app.git_entries();
-    let selected = app.git_panel.selected;
+    let rows = build_git_rows(&entries, &mut app.git_panel);
+
+    // Clamp viewport after building rows
+    app.git_panel.clamp_viewport(list_height);
     let scroll = app.git_panel.scroll_offset;
 
-    // Build flat display items: section headers + entries
-    let mut all_items: Vec<(ListItem, Option<usize>)> = Vec::new();
+    // Build visible items from unified row space
+    let visible: Vec<_> = rows.iter().skip(scroll).take(list_height).collect();
+    let mut items: Vec<ListItem> = Vec::new();
+    let mut hit_data: Vec<(u16, usize)> = Vec::new(); // (row_offset, entry_idx)
 
-    // Staged section
-    let staged: Vec<_> = entries.iter().enumerate().filter(|(_, e)| e.is_staged).collect();
-    if !staged.is_empty() {
-        all_items.push((
-            ListItem::new(Line::from(Span::styled(
-                format!("Staged ({})", staged.len()),
-                Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD),
-            ))),
-            None,
-        ));
-        for &(i, ref entry) in &staged {
-            let filename = entry.path.rsplit('/').next().unwrap_or(&entry.path);
-            let dir = if entry.path.contains('/') { &entry.path[..entry.path.len() - filename.len()] } else { "" };
-            let line = Line::from(vec![
-                Span::styled(format!(" {} ", entry.status.label()), Style::default().fg(Color::Green)),
-                Span::raw(filename.to_string()),
-                Span::styled(format!(" {}", dir), Style::default().fg(Color::DarkGray)),
-            ]);
-            let item = if i == selected { ListItem::new(line).style(Style::default().bg(Color::DarkGray)) } else { ListItem::new(line) };
-            all_items.push((item, Some(i)));
+    for (row_offset, row) in visible.iter().enumerate() {
+        match row {
+            GitRow::Header(text) => {
+                items.push(ListItem::new(Line::from(Span::styled(
+                    text.clone(),
+                    Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD),
+                ))));
+            }
+            GitRow::Entry(idx) => {
+                let entry = &entries[*idx];
+                let filename = entry.path.rsplit('/').next().unwrap_or(&entry.path);
+                let dir = if entry.path.contains('/') { &entry.path[..entry.path.len() - filename.len()] } else { "" };
+                let status_color = if entry.is_staged {
+                    Color::Green
+                } else {
+                    match entry.status.label() { "M" => Color::Yellow, "U" => Color::Green, "D" => Color::Red, _ => Color::White }
+                };
+                let line = Line::from(vec![
+                    Span::styled(format!(" {} ", entry.status.label()), Style::default().fg(status_color)),
+                    Span::raw(filename.to_string()),
+                    Span::styled(format!(" {}", dir), Style::default().fg(Color::DarkGray)),
+                ]);
+                let item = if *idx == app.git_panel.selected {
+                    ListItem::new(line).style(Style::default().bg(Color::DarkGray))
+                } else {
+                    ListItem::new(line)
+                };
+                items.push(item);
+                hit_data.push((row_offset as u16, *idx));
+            }
         }
     }
 
-    // Unstaged section
-    let unstaged: Vec<_> = entries.iter().enumerate().filter(|(_, e)| !e.is_staged).collect();
-    if !unstaged.is_empty() {
-        all_items.push((
-            ListItem::new(Line::from(Span::styled(
-                format!("Changes ({})", unstaged.len()),
-                Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD),
-            ))),
-            None,
-        ));
-        for &(i, ref entry) in &unstaged {
-            let filename = entry.path.rsplit('/').next().unwrap_or(&entry.path);
-            let dir = if entry.path.contains('/') { &entry.path[..entry.path.len() - filename.len()] } else { "" };
-            let status_color = match entry.status.label() {
-                "M" => Color::Yellow, "U" => Color::Green, "D" => Color::Red, _ => Color::White,
-            };
-            let line = Line::from(vec![
-                Span::styled(format!(" {} ", entry.status.label()), Style::default().fg(status_color)),
-                Span::raw(filename.to_string()),
-                Span::styled(format!(" {}", dir), Style::default().fg(Color::DarkGray)),
-            ]);
-            let item = if i == selected { ListItem::new(line).style(Style::default().bg(Color::DarkGray)) } else { ListItem::new(line) };
-            all_items.push((item, Some(i)));
-        }
-    }
-
-    // Apply scroll_offset and viewport clipping
-    let visible: Vec<_> = all_items.iter().skip(scroll).take(list_height).collect();
-    let items: Vec<ListItem> = visible.iter().map(|(item, _)| item.clone()).collect();
-
-    // Register hit targets for visible rows
-    for (row, (_, maybe_idx)) in visible.iter().enumerate() {
-        if let Some(idx) = maybe_idx {
-            let row_rect = Rect::new(inner.x, list_start_y + row as u16, inner.width, 1);
-            app.hit_map_mut().push(row_rect, HitTarget::GitEntry(*idx));
-        }
+    // Register hit targets
+    for (row_offset, entry_idx) in &hit_data {
+        let row_rect = Rect::new(inner.x, list_start_y + row_offset, inner.width, 1);
+        app.hit_map_mut().push(row_rect, HitTarget::GitEntry(*entry_idx));
     }
 
     let list_area = Rect::new(inner.x, list_start_y, inner.width, list_height as u16);

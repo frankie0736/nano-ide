@@ -148,11 +148,14 @@ impl PreviewCache {
 /// Git panel state — navigation within the staged/unstaged lists.
 pub struct GitPanelState {
     pub selected: usize,
-    /// Path + staged flag — survives snapshot refreshes, distinguishes same-path entries.
     pub selected_id: Option<(String, bool)>,
     pub commit_message: String,
     pub input_focused: bool,
     pub scroll_offset: usize,
+    /// Total display rows including section headers (set by build_git_rows).
+    pub total_rows: usize,
+    /// Display row of the selected entry (set by build_git_rows).
+    pub selected_row: usize,
 }
 
 impl GitPanelState {
@@ -163,24 +166,23 @@ impl GitPanelState {
             commit_message: String::new(),
             input_focused: false,
             scroll_offset: 0,
+            total_rows: 0,
+            selected_row: 0,
         }
     }
 
-    /// After snapshot refresh, rebind selected index to the stored (path, is_staged).
     pub fn rebind_selection(&mut self, entries: &[GitPanelEntry]) {
         if let Some(ref id) = self.selected_id {
             if let Some(idx) = entries.iter().position(|e| e.path == id.0 && e.is_staged == id.1) {
                 self.selected = idx;
                 return;
             }
-            // Same path but different staged flag
             if let Some(idx) = entries.iter().position(|e| e.path == id.0) {
                 self.selected = idx;
                 self.selected_id = Some((entries[idx].path.clone(), entries[idx].is_staged));
                 return;
             }
         }
-        // Clamp
         if !entries.is_empty() {
             self.selected = self.selected.min(entries.len() - 1);
             self.selected_id = Some((entries[self.selected].path.clone(), entries[self.selected].is_staged));
@@ -190,15 +192,48 @@ impl GitPanelState {
         }
     }
 
-    /// Ensure selected item is visible within viewport.
+    /// Ensure selected_row (in display space) is visible.
     pub fn ensure_visible(&mut self, viewport_height: usize) {
         if viewport_height == 0 { return; }
-        if self.selected < self.scroll_offset {
-            self.scroll_offset = self.selected;
-        } else if self.selected >= self.scroll_offset + viewport_height {
-            self.scroll_offset = self.selected - viewport_height + 1;
+        if self.selected_row < self.scroll_offset {
+            self.scroll_offset = self.selected_row;
+        } else if self.selected_row >= self.scroll_offset + viewport_height {
+            self.scroll_offset = self.selected_row - viewport_height + 1;
         }
     }
+
+    /// Clamp scroll_offset after resize.
+    pub fn clamp_viewport(&mut self, viewport_height: usize) {
+        let max = self.total_rows.saturating_sub(viewport_height);
+        if self.scroll_offset > max {
+            self.scroll_offset = max;
+        }
+    }
+}
+
+/// A single display row in the git panel.
+#[derive(Clone)]
+pub enum GitRow {
+    Header(String),
+    Entry(usize),
+}
+
+/// Build the unified display row list, updating total_rows and selected_row.
+pub fn build_git_rows(entries: &[GitPanelEntry], state: &mut GitPanelState) -> Vec<GitRow> {
+    let mut rows = Vec::new();
+    let staged: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| e.is_staged).map(|(i, _)| i).collect();
+    if !staged.is_empty() {
+        rows.push(GitRow::Header(format!("Staged ({})", staged.len())));
+        for i in staged { rows.push(GitRow::Entry(i)); }
+    }
+    let unstaged: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| !e.is_staged).map(|(i, _)| i).collect();
+    if !unstaged.is_empty() {
+        rows.push(GitRow::Header(format!("Changes ({})", unstaged.len())));
+        for i in unstaged { rows.push(GitRow::Entry(i)); }
+    }
+    state.total_rows = rows.len();
+    state.selected_row = rows.iter().position(|r| matches!(r, GitRow::Entry(i) if *i == state.selected)).unwrap_or(0);
+    rows
 }
 
 pub struct App {
@@ -545,7 +580,7 @@ impl App {
                             self.file_tree.scroll_viewport_down(3, self.sidebar_viewport_height);
                         }
                         SidebarTab::Git => {
-                            let max = self.git_entries().len().saturating_sub(self.git_list_height);
+                            let max = self.git_panel.total_rows.saturating_sub(self.git_list_height);
                             self.git_panel.scroll_offset = (self.git_panel.scroll_offset + 3).min(max);
                         }
                     },
