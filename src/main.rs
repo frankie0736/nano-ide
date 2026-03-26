@@ -102,17 +102,22 @@ fn run(
             AppEvent::Key(key) => match app.handle_key(key) {
                 Action::Quit => return Ok(()),
                 Action::OpenEditor(path) => {
-                    // Suspend terminal, open editor, resume
-                    drop(terminal.backend_mut());
+                    // Pause event thread so editor has exclusive stdin
+                    events.pause();
+
                     disable_raw_mode()?;
                     execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture)?;
 
-                    let _ = editor::open_editor(&path);
+                    if let Err(e) = editor::open_editor(&path) {
+                        eprintln!("editor error: {}", e);
+                    }
 
                     enable_raw_mode()?;
                     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
                     *terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
 
+                    // Resume event thread, drain stale events
+                    events.resume();
                     app.on_editor_return();
                 }
                 Action::None => {}
