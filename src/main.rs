@@ -1,4 +1,5 @@
 mod app;
+mod editor;
 mod event;
 mod files;
 mod git;
@@ -100,10 +101,25 @@ fn run(
         match events.next()? {
             AppEvent::Key(key) => match app.handle_key(key) {
                 Action::Quit => return Ok(()),
+                Action::OpenEditor(path) => {
+                    // Suspend terminal, open editor, resume
+                    drop(terminal.backend_mut());
+                    disable_raw_mode()?;
+                    execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture)?;
+
+                    let _ = editor::open_editor(&path);
+
+                    enable_raw_mode()?;
+                    execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+                    *terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+
+                    app.on_editor_return();
+                }
                 Action::None => {}
             },
             AppEvent::Mouse(mouse) => match app.handle_mouse(mouse) {
                 Action::Quit => return Ok(()),
+                Action::OpenEditor(_) => {} // mouse doesn't trigger editor
                 Action::None => {}
             },
             AppEvent::Resize(_, _) => {}

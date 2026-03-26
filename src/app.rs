@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::text::Line;
 
@@ -25,6 +26,7 @@ pub enum Focus {
 pub enum Action {
     None,
     Quit,
+    OpenEditor(PathBuf),
 }
 
 /// What the preview pane is showing.
@@ -418,6 +420,14 @@ impl App {
         };
     }
 
+    /// Called after returning from $EDITOR. Refreshes preview and git state.
+    pub fn on_editor_return(&mut self) {
+        // Force preview reload (file may have changed)
+        self.preview.force_refresh(&self.selection, &self.workspace, &self.highlight);
+        // Refresh git snapshot (file changes may affect status)
+        self.refresh_snapshot();
+    }
+
     fn sync_selection_from_tree(&mut self) {
         let new_sel = match self.file_tree.selected_ws_path() {
             Some(ws) => Selection::File(ws),
@@ -470,6 +480,14 @@ impl App {
         if key.code == KeyCode::Tab {
             self.toggle_focus();
             return Action::None;
+        }
+
+        // e → open current selection in $EDITOR
+        if key.code == KeyCode::Char('e') && key.modifiers.is_empty() {
+            if let Some(ws_path) = self.selection.ws_path() {
+                let abs = ws_path.to_absolute(self.workspace.root());
+                return Action::OpenEditor(abs);
+            }
         }
 
         match self.focus {
