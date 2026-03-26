@@ -1,6 +1,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::text::Line;
 
 use crate::files;
+use crate::highlight::HighlightAssets;
 use crate::model::file_tree::FileTree;
 use crate::model::selection::{Selection, WsPath};
 use crate::model::workspace::Workspace;
@@ -27,7 +29,7 @@ pub enum Action {
 /// Cached preview content, invalidated when selection changes or on explicit refresh.
 pub struct PreviewCache {
     cached_for: Option<WsPath>,
-    pub content: String,
+    pub lines: Vec<Line<'static>>,
     pub scroll: usize,
     pub total_lines: usize,
 }
@@ -36,13 +38,18 @@ impl PreviewCache {
     pub fn empty() -> Self {
         Self {
             cached_for: None,
-            content: String::new(),
+            lines: Vec::new(),
             scroll: 0,
             total_lines: 0,
         }
     }
 
-    pub fn update_if_needed(&mut self, selection: &Selection, workspace: &Workspace) {
+    pub fn update_if_needed(
+        &mut self,
+        selection: &Selection,
+        workspace: &Workspace,
+        assets: &HighlightAssets,
+    ) {
         let current = selection.ws_path();
         let cached = self.cached_for.as_ref();
 
@@ -50,27 +57,32 @@ impl PreviewCache {
             return;
         }
 
-        self.load(selection, workspace);
+        self.load(selection, workspace, assets);
     }
 
     /// Force reload from disk (used after external editor returns).
-    pub fn force_refresh(&mut self, selection: &Selection, workspace: &Workspace) {
-        self.load(selection, workspace);
+    pub fn force_refresh(
+        &mut self,
+        selection: &Selection,
+        workspace: &Workspace,
+        assets: &HighlightAssets,
+    ) {
+        self.load(selection, workspace, assets);
     }
 
-    fn load(&mut self, selection: &Selection, workspace: &Workspace) {
+    fn load(&mut self, selection: &Selection, workspace: &Workspace, assets: &HighlightAssets) {
         match selection.ws_path() {
             Some(ws_path) => {
                 let abs = ws_path.to_absolute(workspace.root());
                 match files::read_file(&abs) {
                     Ok(content) => {
-                        self.total_lines = content.lines().count();
-                        self.content = content;
+                        self.lines = assets.highlight(&content, ws_path.as_str());
+                        self.total_lines = self.lines.len();
                         self.cached_for = Some(ws_path.clone());
                         self.scroll = 0;
                     }
                     Err(e) => {
-                        self.content = format!("Error reading file: {}", e);
+                        self.lines = vec![Line::raw(format!("Error reading file: {}", e))];
                         self.total_lines = 1;
                         self.cached_for = Some(ws_path.clone());
                         self.scroll = 0;
@@ -109,13 +121,14 @@ pub struct App {
     hit_map: HitMap,
     file_tree: FileTree,
     preview: PreviewCache,
+    highlight: HighlightAssets,
     /// Set by the renderer each frame so scroll clamping uses real dimensions.
     pub preview_viewport_height: usize,
     pub sidebar_viewport_height: usize,
 }
 
 impl App {
-    pub fn new(workspace: Workspace, file_tree: FileTree) -> Self {
+    pub fn new(workspace: Workspace, file_tree: FileTree, highlight: HighlightAssets) -> Self {
         let mut app = Self {
             active_tab: SidebarTab::Explorer,
             focus: Focus::Sidebar,
@@ -124,6 +137,7 @@ impl App {
             hit_map: HitMap::default(),
             file_tree,
             preview: PreviewCache::empty(),
+            highlight,
             preview_viewport_height: 40,
             sidebar_viewport_height: 40,
         };
@@ -197,7 +211,7 @@ impl App {
         }
         // Ensure selected row is visible after selection change
         self.file_tree.ensure_visible(self.sidebar_viewport_height);
-        self.preview.update_if_needed(&self.selection, &self.workspace);
+        self.preview.update_if_needed(&self.selection, &self.workspace, &self.highlight);
     }
 
     /// Select a tree entry by flat index (from mouse click).
@@ -353,7 +367,7 @@ mod tests {
             children: vec![],
         };
         let tree = FileTree::new(root);
-        App::new(ws, tree)
+        App::new(ws, tree, HighlightAssets::new())
     }
 
     fn app_with_file() -> App {
@@ -376,7 +390,7 @@ mod tests {
             }],
         };
         let tree = FileTree::new(root);
-        App::new(ws, tree)
+        App::new(ws, tree, HighlightAssets::new())
     }
 
     #[test]

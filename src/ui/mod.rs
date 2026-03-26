@@ -210,7 +210,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let preview = app.preview();
 
-    if preview.content.is_empty() {
+    if preview.lines.is_empty() {
         let msg = Paragraph::new("No file selected")
             .style(Style::default().fg(Color::DarkGray));
         frame.render_widget(msg, inner);
@@ -219,17 +219,16 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let viewport_height = inner.height as usize;
     let lines: Vec<Line> = preview
-        .content
-        .lines()
+        .lines
+        .iter()
         .enumerate()
         .skip(preview.scroll)
         .take(viewport_height)
         .map(|(i, line)| {
             let line_num = format!("{:>4} ", i + 1);
-            Line::from(vec![
-                Span::styled(line_num, Style::default().fg(Color::DarkGray)),
-                Span::raw(line),
-            ])
+            let mut spans = vec![Span::styled(line_num, Style::default().fg(Color::DarkGray))];
+            spans.extend(line.spans.iter().cloned());
+            Line::from(spans)
         })
         .collect();
 

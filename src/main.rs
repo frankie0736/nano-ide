@@ -1,6 +1,7 @@
 mod app;
 mod event;
 mod files;
+mod highlight;
 mod model;
 mod ui;
 
@@ -74,22 +75,22 @@ fn main() -> anyhow::Result<()> {
     };
 
     let workspace = Workspace::discover(root)?;
-    // Always build file tree from workspace root, ensuring WsPath coordinates
-    // are consistent between explorer, git panel, and preview.
     let file_tree = files::build_file_tree(workspace.root())?;
+    let highlight = crate::highlight::HighlightAssets::new();
 
     let mut guard = TerminalGuard::new();
     let mut terminal = guard.init()?;
 
-    run(&mut terminal, workspace, file_tree)
+    run(&mut terminal, workspace, file_tree, highlight)
 }
 
 fn run(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     workspace: Workspace,
     file_tree: crate::model::file_tree::FileTree,
+    highlight: crate::highlight::HighlightAssets,
 ) -> anyhow::Result<()> {
-    let mut app = App::new(workspace, file_tree);
+    let mut app = App::new(workspace, file_tree, highlight);
     let events = EventHandler::new(Duration::from_millis(250));
 
     loop {
