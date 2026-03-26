@@ -130,7 +130,9 @@ fn run(
                 Action::None => {}
             },
             AppEvent::Resize => {}
-            AppEvent::Tick => {}
+            AppEvent::Tick => {
+                app.tick();
+            }
         }
     }
 }

@@ -100,8 +100,17 @@ fn build_node(path: &Path, ws_rel: &str, is_root: bool) -> anyhow::Result<FileNo
     }
 }
 
-/// Read file content as string. Returns error for binary/unreadable files.
+/// Read file content as string.
+/// Caps at 1MB to avoid loading huge files into memory.
+/// Returns error for binary/unreadable files.
 pub fn read_file(path: &Path) -> anyhow::Result<String> {
+    let metadata = fs::metadata(path)?;
+    if metadata.len() > 1_048_576 {
+        anyhow::bail!(
+            "File too large ({:.1} MB). Open with $EDITOR instead.",
+            metadata.len() as f64 / 1_048_576.0
+        );
+    }
     let content = fs::read_to_string(path)?;
     Ok(content)
 }

@@ -1,6 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::text::Line;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crate::files;
 use crate::git;
@@ -45,7 +46,8 @@ pub struct DiffRow {
 pub struct PreviewCache {
     cached_for: Option<WsPath>,
     cached_mode: PreviewMode,
-    pub lines: Vec<Line<'static>>,
+    /// Raw file content (for lazy viewport highlighting).
+    pub raw_content: String,
     /// Side-by-side diff rows (only populated when mode is Diff).
     pub diff_rows: Vec<DiffRow>,
     pub scroll: usize,
@@ -57,25 +59,20 @@ impl PreviewCache {
         Self {
             cached_for: None,
             cached_mode: PreviewMode::FileContent,
-            lines: Vec::new(),
+            raw_content: String::new(),
             diff_rows: Vec::new(),
             scroll: 0,
             total_lines: 0,
         }
     }
 
-    pub fn update_file_content(
-        &mut self,
-        selection: &Selection,
-        workspace: &Workspace,
-        assets: &HighlightAssets,
-    ) {
+    pub fn update_file_content(&mut self, selection: &Selection, workspace: &Workspace) {
         let current = selection.ws_path();
         let cached = self.cached_for.as_ref();
         if current == cached && self.cached_mode == PreviewMode::FileContent {
             return;
         }
-        self.load_file(selection, workspace, assets);
+        self.load_file(selection, workspace);
     }
 
     /// Always replace diff content — diff can change for the same path after stage/unstage.
@@ -145,40 +142,30 @@ impl PreviewCache {
 
         self.total_lines = rows.len();
         self.diff_rows = rows;
-        self.lines.clear();
+        self.raw_content.clear();
         self.cached_for = Some(ws_path.clone());
         self.cached_mode = PreviewMode::Diff;
         self.scroll = 0;
     }
 
-    pub fn force_refresh(
-        &mut self,
-        selection: &Selection,
-        workspace: &Workspace,
-        assets: &HighlightAssets,
-    ) {
-        self.load_file(selection, workspace, assets);
+    pub fn force_refresh(&mut self, selection: &Selection, workspace: &Workspace) {
+        self.load_file(selection, workspace);
     }
 
-    fn load_file(
-        &mut self,
-        selection: &Selection,
-        workspace: &Workspace,
-        assets: &HighlightAssets,
-    ) {
+    fn load_file(&mut self, selection: &Selection, workspace: &Workspace) {
         match selection.ws_path() {
             Some(ws_path) => {
                 let abs = ws_path.to_absolute(workspace.root());
                 match files::read_file(&abs) {
                     Ok(content) => {
-                        self.lines = assets.highlight(&content, ws_path.as_str());
-                        self.total_lines = self.lines.len();
+                        self.total_lines = content.lines().count();
+                        self.raw_content = content;
                         self.cached_for = Some(ws_path.clone());
                         self.cached_mode = PreviewMode::FileContent;
                         self.scroll = 0;
                     }
                     Err(e) => {
-                        self.lines = vec![Line::raw(format!("Error reading file: {}", e))];
+                        self.raw_content = format!("Error reading file: {}", e);
                         self.total_lines = 1;
                         self.cached_for = Some(ws_path.clone());
                         self.cached_mode = PreviewMode::FileContent;
@@ -344,6 +331,7 @@ pub struct App {
     pub sidebar_viewport_height: usize,
     /// Actual list height for git panel (set by renderer, excludes input+button rows)
     pub git_list_height: usize,
+    last_git_refresh: Instant,
 }
 
 impl App {
@@ -368,6 +356,7 @@ impl App {
             preview_viewport_height: 40,
             sidebar_viewport_height: 40,
             git_list_height: 40,
+            last_git_refresh: Instant::now(),
         };
         app.sync_selection_from_tree();
         app
@@ -400,6 +389,9 @@ impl App {
     }
     pub fn preview_mut(&mut self) -> &mut PreviewCache {
         &mut self.preview
+    }
+    pub fn highlight(&self) -> &HighlightAssets {
+        &self.highlight
     }
 
     // --- Git helpers ---
@@ -540,8 +532,7 @@ impl App {
     /// Called after returning from $EDITOR. Refreshes preview and git state.
     pub fn on_editor_return(&mut self) {
         // Force preview reload (file may have changed)
-        self.preview
-            .force_refresh(&self.selection, &self.workspace, &self.highlight);
+        self.preview.force_refresh(&self.selection, &self.workspace);
         // Refresh git snapshot (file changes may affect status)
         self.refresh_snapshot();
     }
@@ -556,7 +547,7 @@ impl App {
         }
         self.file_tree.ensure_visible(self.sidebar_viewport_height);
         self.preview
-            .update_file_content(&self.selection, &self.workspace, &self.highlight);
+            .update_file_content(&self.selection, &self.workspace);
     }
 
     pub fn select_tree_entry(&mut self, index: usize) {
@@ -716,6 +707,14 @@ impl App {
             _ => {}
         }
         Action::None
+    }
+
+    /// Called on tick events. Auto-refreshes git status every ~2 seconds.
+    pub fn tick(&mut self) {
+        if self.workspace.is_git() && self.last_git_refresh.elapsed().as_secs() >= 2 {
+            self.refresh_snapshot();
+            self.last_git_refresh = Instant::now();
+        }
     }
 
     pub fn handle_mouse(&mut self, mouse: MouseEvent) -> Action {

@@ -406,17 +406,27 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.render_widget(Paragraph::new(left_lines), left_rect);
         frame.render_widget(Paragraph::new(right_lines), right_rect);
     } else {
-        // Normal file content rendering
-        let lines: Vec<Line> = preview
-            .lines
-            .iter()
+        // Normal file content — highlight only the visible viewport
+        let filename = app
+            .selection()
+            .ws_path()
+            .map(|p| p.as_str().to_string())
+            .unwrap_or_default();
+        let scroll = preview.scroll;
+        let highlighted = app.highlight().highlight_viewport(
+            &preview.raw_content,
+            &filename,
+            scroll,
+            viewport_height,
+        );
+
+        let lines: Vec<Line> = highlighted
+            .into_iter()
             .enumerate()
-            .skip(preview.scroll)
-            .take(viewport_height)
             .map(|(i, line)| {
-                let line_num = format!("{:>4} ", i + 1);
+                let line_num = format!("{:>4} ", scroll + i + 1);
                 let mut spans = vec![Span::styled(line_num, Style::default().fg(T::SUBTEXT))];
-                spans.extend(line.spans.iter().cloned());
+                spans.extend(line.spans);
                 Line::from(spans)
             })
             .collect();
