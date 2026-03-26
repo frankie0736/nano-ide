@@ -1,15 +1,15 @@
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::text::Line;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::files;
 use crate::git;
 use crate::highlight::HighlightAssets;
 use crate::model::file_tree::FileTree;
+use crate::model::git_panel::{build_git_rows, GitPanelEntry, GitPanelState};
 use crate::model::repo_snapshot::RepoSnapshot;
 use crate::model::selection::{Selection, WsPath};
 use crate::model::workspace::Workspace;
+use crate::preview::PreviewCache;
 use crate::ui::hit::{HitMap, HitTarget, Pane};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,271 +22,6 @@ pub enum Action {
     None,
     Quit,
     RevealInFinder(PathBuf),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PreviewMode {
-    FileContent,
-    Diff,
-}
-
-pub struct DiffRow {
-    pub left: Line<'static>,
-    pub right: Line<'static>,
-}
-
-pub struct PreviewCache {
-    cached_for: Option<WsPath>,
-    cached_mode: PreviewMode,
-    pub raw_content: String,
-    pub diff_rows: Vec<DiffRow>,
-    pub scroll: usize,
-    pub total_lines: usize,
-}
-
-impl PreviewCache {
-    pub fn empty() -> Self {
-        Self {
-            cached_for: None,
-            cached_mode: PreviewMode::FileContent,
-            raw_content: String::new(),
-            diff_rows: Vec::new(),
-            scroll: 0,
-            total_lines: 0,
-        }
-    }
-
-    pub fn update_file_content(&mut self, selection: &Selection, workspace: &Workspace) {
-        let current = selection.ws_path();
-        let cached = self.cached_for.as_ref();
-        if current == cached && self.cached_mode == PreviewMode::FileContent {
-            return;
-        }
-        self.load_file(selection, workspace);
-    }
-
-    pub fn load_diff(&mut self, ws_path: &WsPath, diff_text: &str) {
-        use crate::theme::Theme as T;
-        use ratatui::style::Style;
-        use ratatui::text::Span;
-
-        let mut rows: Vec<DiffRow> = Vec::new();
-        let mut left_buf: Vec<&str> = Vec::new();
-        let mut right_buf: Vec<&str> = Vec::new();
-
-        let flush =
-            |left_buf: &mut Vec<&str>, right_buf: &mut Vec<&str>, rows: &mut Vec<DiffRow>| {
-                let max_len = left_buf.len().max(right_buf.len());
-                for i in 0..max_len {
-                    let left = if i < left_buf.len() {
-                        Line::from(Span::styled(
-                            left_buf[i].to_string(),
-                            Style::default().fg(T::RED),
-                        ))
-                    } else {
-                        Line::raw("")
-                    };
-                    let right = if i < right_buf.len() {
-                        Line::from(Span::styled(
-                            right_buf[i].to_string(),
-                            Style::default().fg(T::GREEN),
-                        ))
-                    } else {
-                        Line::raw("")
-                    };
-                    rows.push(DiffRow { left, right });
-                }
-                left_buf.clear();
-                right_buf.clear();
-            };
-
-        for line in diff_text.lines() {
-            if line.starts_with("@@")
-                || line.starts_with("===")
-                || line.starts_with("diff ")
-                || line.starts_with("index ")
-                || line.starts_with("---")
-                || line.starts_with("+++")
-            {
-                flush(&mut left_buf, &mut right_buf, &mut rows);
-                rows.push(DiffRow {
-                    left: Line::from(Span::styled(line.to_string(), Style::default().fg(T::BLUE))),
-                    right: Line::raw(""),
-                });
-            } else if let Some(content) = line.strip_prefix('-') {
-                left_buf.push(content);
-            } else if let Some(content) = line.strip_prefix('+') {
-                right_buf.push(content);
-            } else {
-                flush(&mut left_buf, &mut right_buf, &mut rows);
-                let text = line.strip_prefix(' ').unwrap_or(line);
-                rows.push(DiffRow {
-                    left: Line::raw(text.to_string()),
-                    right: Line::raw(text.to_string()),
-                });
-            }
-        }
-        flush(&mut left_buf, &mut right_buf, &mut rows);
-
-        self.total_lines = rows.len();
-        self.diff_rows = rows;
-        self.raw_content.clear();
-        self.cached_for = Some(ws_path.clone());
-        self.cached_mode = PreviewMode::Diff;
-        self.scroll = 0;
-    }
-
-    fn load_file(&mut self, selection: &Selection, workspace: &Workspace) {
-        match selection.ws_path() {
-            Some(ws_path) => {
-                let abs = ws_path.to_absolute(workspace.root());
-                match files::read_file(&abs) {
-                    Ok(content) => {
-                        self.total_lines = content.lines().count();
-                        self.raw_content = content;
-                        self.cached_for = Some(ws_path.clone());
-                        self.cached_mode = PreviewMode::FileContent;
-                        self.scroll = 0;
-                    }
-                    Err(e) => {
-                        self.raw_content = format!("Error reading file: {}", e);
-                        self.total_lines = 1;
-                        self.cached_for = Some(ws_path.clone());
-                        self.cached_mode = PreviewMode::FileContent;
-                        self.scroll = 0;
-                    }
-                }
-            }
-            None => {
-                *self = Self::empty();
-            }
-        }
-    }
-
-    pub fn scroll_up(&mut self, lines: usize) {
-        self.scroll = self.scroll.saturating_sub(lines);
-    }
-
-    pub fn scroll_down(&mut self, lines: usize, viewport_height: usize) {
-        let max = self.total_lines.saturating_sub(viewport_height);
-        self.scroll = (self.scroll + lines).min(max);
-    }
-
-    pub fn clamp_scroll(&mut self, viewport_height: usize) {
-        let max = self.total_lines.saturating_sub(viewport_height);
-        if self.scroll > max {
-            self.scroll = max;
-        }
-    }
-
-    pub fn is_diff(&self) -> bool {
-        self.cached_mode == PreviewMode::Diff
-    }
-}
-
-pub struct GitPanelState {
-    pub selected: usize,
-    pub selected_id: Option<(String, bool)>,
-    pub scroll_offset: usize,
-    pub total_rows: usize,
-    pub selected_row: usize,
-}
-
-impl GitPanelState {
-    pub fn new() -> Self {
-        Self {
-            selected: 0,
-            selected_id: None,
-            scroll_offset: 0,
-            total_rows: 0,
-            selected_row: 0,
-        }
-    }
-
-    pub fn rebind_selection(&mut self, entries: &[GitPanelEntry]) {
-        if let Some(ref id) = self.selected_id {
-            if let Some(idx) = entries
-                .iter()
-                .position(|e| e.path == id.0 && e.is_staged == id.1)
-            {
-                self.selected = idx;
-                return;
-            }
-            if let Some(idx) = entries.iter().position(|e| e.path == id.0) {
-                self.selected = idx;
-                self.selected_id = Some((entries[idx].path.clone(), entries[idx].is_staged));
-                return;
-            }
-        }
-        if !entries.is_empty() {
-            self.selected = self.selected.min(entries.len() - 1);
-            self.selected_id = Some((
-                entries[self.selected].path.clone(),
-                entries[self.selected].is_staged,
-            ));
-        } else {
-            self.selected = 0;
-            self.selected_id = None;
-        }
-    }
-
-    pub fn ensure_visible(&mut self, viewport_height: usize) {
-        if viewport_height == 0 {
-            return;
-        }
-        if self.selected_row < self.scroll_offset {
-            self.scroll_offset = self.selected_row;
-        } else if self.selected_row >= self.scroll_offset + viewport_height {
-            self.scroll_offset = self.selected_row - viewport_height + 1;
-        }
-    }
-
-    pub fn clamp_viewport(&mut self, viewport_height: usize) {
-        let max = self.total_rows.saturating_sub(viewport_height);
-        if self.scroll_offset > max {
-            self.scroll_offset = max;
-        }
-    }
-}
-
-#[derive(Clone)]
-pub enum GitRow {
-    Header(String),
-    Entry(usize),
-}
-
-pub fn build_git_rows(entries: &[GitPanelEntry], state: &mut GitPanelState) -> Vec<GitRow> {
-    let mut rows = Vec::new();
-    let staged: Vec<usize> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.is_staged)
-        .map(|(i, _)| i)
-        .collect();
-    if !staged.is_empty() {
-        rows.push(GitRow::Header(format!("Staged ({})", staged.len())));
-        for i in staged {
-            rows.push(GitRow::Entry(i));
-        }
-    }
-    let unstaged: Vec<usize> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !e.is_staged)
-        .map(|(i, _)| i)
-        .collect();
-    if !unstaged.is_empty() {
-        rows.push(GitRow::Header(format!("Changes ({})", unstaged.len())));
-        for i in unstaged {
-            rows.push(GitRow::Entry(i));
-        }
-    }
-    state.total_rows = rows.len();
-    state.selected_row = rows
-        .iter()
-        .position(|r| matches!(r, GitRow::Entry(i) if *i == state.selected))
-        .unwrap_or(0);
-    rows
 }
 
 pub struct App {
@@ -303,7 +38,6 @@ pub struct App {
     pub sidebar_viewport_height: usize,
     pub git_list_height: usize,
     last_git_refresh: Instant,
-    /// Sidebar width as percentage (10..=60).
     pub sidebar_pct: u16,
 }
 
@@ -587,33 +321,22 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(target) = self.hit_map.hit_test(mouse.column, mouse.row).cloned() {
                     match target {
-                        HitTarget::SidebarTab(tab) => {
-                            self.set_tab(tab);
-                        }
-                        HitTarget::TreeEntry(index) => {
-                            self.select_tree_entry(index);
-                        }
-                        HitTarget::GitEntry(index) => {
-                            self.select_git_entry(index);
-                        }
-                        HitTarget::Pane(Pane::Sidebar) => {}
-                        HitTarget::Pane(Pane::Preview) => {}
+                        HitTarget::SidebarTab(tab) => self.set_tab(tab),
+                        HitTarget::TreeEntry(index) => self.select_tree_entry(index),
+                        HitTarget::GitEntry(index) => self.select_git_entry(index),
+                        HitTarget::Pane(_) => {}
                     }
                 }
             }
             MouseEventKind::ScrollUp => match self.hit_map.hit_pane(mouse.column, mouse.row) {
                 Some(Pane::Sidebar) => match self.active_tab {
-                    SidebarTab::Explorer => {
-                        self.file_tree.scroll_viewport_up(3);
-                    }
+                    SidebarTab::Explorer => self.file_tree.scroll_viewport_up(3),
                     SidebarTab::Git => {
                         self.git_panel.scroll_offset =
                             self.git_panel.scroll_offset.saturating_sub(3);
                     }
                 },
-                _ => {
-                    self.preview.scroll_up(3);
-                }
+                _ => self.preview.scroll_up(3),
             },
             MouseEventKind::ScrollDown => match self.hit_map.hit_pane(mouse.column, mouse.row) {
                 Some(Pane::Sidebar) => match self.active_tab {
@@ -629,20 +352,12 @@ impl App {
                         self.git_panel.scroll_offset = (self.git_panel.scroll_offset + 3).min(max);
                     }
                 },
-                _ => {
-                    self.preview.scroll_down(3, vh);
-                }
+                _ => self.preview.scroll_down(3, vh),
             },
             _ => {}
         }
         Action::None
     }
-}
-
-pub struct GitPanelEntry {
-    pub path: String,
-    pub status: crate::model::repo_snapshot::FileStatus,
-    pub is_staged: bool,
 }
 
 #[cfg(test)]
@@ -663,8 +378,7 @@ mod tests {
             expanded: true,
             children: vec![],
         };
-        let tree = FileTree::new(root);
-        App::new(ws, tree, HighlightAssets::new())
+        App::new(ws, FileTree::new(root), HighlightAssets::new())
     }
 
     fn app_with_file() -> App {
@@ -686,8 +400,7 @@ mod tests {
                 children: vec![],
             }],
         };
-        let tree = FileTree::new(root);
-        App::new(ws, tree, HighlightAssets::new())
+        App::new(ws, FileTree::new(root), HighlightAssets::new())
     }
 
     #[test]
@@ -719,34 +432,29 @@ mod tests {
     #[test]
     fn e_key_switches_to_explorer() {
         let mut app = plain_dir_app();
-        app.active_tab = SidebarTab::Git; // force (even though invalid for plain, test the handler)
-        let key = KeyEvent::from(KeyCode::Char('e'));
-        app.handle_key(key);
+        app.active_tab = SidebarTab::Git;
+        app.handle_key(KeyEvent::from(KeyCode::Char('e')));
         assert_eq!(app.active_tab(), SidebarTab::Explorer);
     }
 
     #[test]
     fn g_key_ignored_for_plain_dir() {
         let mut app = plain_dir_app();
-        let key = KeyEvent::from(KeyCode::Char('g'));
-        app.handle_key(key);
+        app.handle_key(KeyEvent::from(KeyCode::Char('g')));
         assert_eq!(app.active_tab(), SidebarTab::Explorer);
     }
 
     #[test]
     fn r_key_returns_reveal_action() {
         let mut app = app_with_file();
-        // selection is "hello.txt" from constructor sync
-        let key = KeyEvent::from(KeyCode::Char('r'));
-        let action = app.handle_key(key);
+        let action = app.handle_key(KeyEvent::from(KeyCode::Char('r')));
         assert!(matches!(action, Action::RevealInFinder(_)));
     }
 
     #[test]
     fn r_key_noop_when_no_selection() {
         let mut app = plain_dir_app();
-        let key = KeyEvent::from(KeyCode::Char('r'));
-        let action = app.handle_key(key);
+        let action = app.handle_key(KeyEvent::from(KeyCode::Char('r')));
         assert!(matches!(action, Action::None));
     }
 
@@ -754,26 +462,19 @@ mod tests {
     fn bracket_keys_adjust_sidebar_width() {
         let mut app = plain_dir_app();
         assert_eq!(app.sidebar_pct, 30);
-
-        let key_expand = KeyEvent::from(KeyCode::Char(']'));
-        app.handle_key(key_expand);
+        app.handle_key(KeyEvent::from(KeyCode::Char(']')));
         assert_eq!(app.sidebar_pct, 35);
-
-        let key_shrink = KeyEvent::from(KeyCode::Char('['));
-        app.handle_key(key_shrink);
+        app.handle_key(KeyEvent::from(KeyCode::Char('[')));
         assert_eq!(app.sidebar_pct, 30);
     }
 
     #[test]
     fn sidebar_width_clamps_to_bounds() {
         let mut app = plain_dir_app();
-        // Shrink to minimum
         for _ in 0..20 {
             app.handle_key(KeyEvent::from(KeyCode::Char('[')));
         }
         assert_eq!(app.sidebar_pct, 10);
-
-        // Expand to maximum
         for _ in 0..20 {
             app.handle_key(KeyEvent::from(KeyCode::Char(']')));
         }
@@ -783,13 +484,11 @@ mod tests {
     #[test]
     fn q_key_quits() {
         let mut app = plain_dir_app();
-        let key = KeyEvent::from(KeyCode::Char('q'));
-        let action = app.handle_key(key);
+        let action = app.handle_key(KeyEvent::from(KeyCode::Char('q')));
         assert!(matches!(action, Action::Quit));
     }
 
-    // --- GitPanelState tests ---
-
+    // GitPanelState + PreviewCache tests
     fn make_entries() -> Vec<GitPanelEntry> {
         use crate::model::repo_snapshot::FileStatus;
         vec![
@@ -815,21 +514,20 @@ mod tests {
     fn rebind_selection_by_path_and_staged() {
         let entries = make_entries();
         let mut state = GitPanelState::new();
-        // Select unstaged a.rs (index 2)
         state.selected = 2;
         state.selected_id = Some(("a.rs".into(), false));
         state.rebind_selection(&entries);
-        assert_eq!(state.selected, 2); // still unstaged a.rs
+        assert_eq!(state.selected, 2);
     }
 
     #[test]
     fn rebind_selection_clamps_on_disappear() {
         let entries = make_entries();
         let mut state = GitPanelState::new();
-        state.selected = 5; // out of range
+        state.selected = 5;
         state.selected_id = Some(("gone.rs".into(), false));
         state.rebind_selection(&entries);
-        assert_eq!(state.selected, 2); // clamped to last
+        assert_eq!(state.selected, 2);
     }
 
     #[test]
@@ -846,9 +544,8 @@ mod tests {
     fn git_panel_ensure_visible() {
         let mut state = GitPanelState::new();
         state.selected_row = 10;
-        state.scroll_offset = 0;
         state.ensure_visible(5);
-        assert_eq!(state.scroll_offset, 6); // 10 - 5 + 1
+        assert_eq!(state.scroll_offset, 6);
     }
 
     #[test]
@@ -856,7 +553,7 @@ mod tests {
         let mut state = GitPanelState::new();
         state.total_rows = 8;
         state.scroll_offset = 7;
-        state.clamp_viewport(5); // max = 8 - 5 = 3
+        state.clamp_viewport(5);
         assert_eq!(state.scroll_offset, 3);
     }
 
@@ -865,19 +562,16 @@ mod tests {
         let entries = make_entries();
         let mut state = GitPanelState::new();
         let rows = build_git_rows(&entries, &mut state);
-        // 1 staged header + 1 staged entry + 1 unstaged header + 2 unstaged entries = 5
         assert_eq!(rows.len(), 5);
         assert_eq!(state.total_rows, 5);
     }
-
-    // --- PreviewCache tests ---
 
     #[test]
     fn preview_scroll_clamps() {
         let mut cache = PreviewCache::empty();
         cache.total_lines = 100;
         cache.scroll = 90;
-        cache.clamp_scroll(20); // max = 80
+        cache.clamp_scroll(20);
         assert_eq!(cache.scroll, 80);
     }
 
@@ -885,7 +579,7 @@ mod tests {
     fn preview_scroll_down_respects_viewport() {
         let mut cache = PreviewCache::empty();
         cache.total_lines = 50;
-        cache.scroll_down(100, 20); // max = 30
+        cache.scroll_down(100, 20);
         assert_eq!(cache.scroll, 30);
     }
 

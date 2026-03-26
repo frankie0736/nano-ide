@@ -6,8 +6,9 @@ use ratatui::{
     Frame,
 };
 
-use crate::app::{build_git_rows, App, GitRow, SidebarTab};
+use crate::app::{App, SidebarTab};
 use crate::model::file_tree::NodeKind;
+use crate::model::git_panel::{build_git_rows, GitRow};
 use crate::theme::Theme as T;
 use crate::ui::hit::{HitTarget, Pane};
 

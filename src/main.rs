@@ -4,6 +4,7 @@ mod files;
 mod git;
 mod highlight;
 mod model;
+mod preview;
 mod theme;
 mod ui;
 
