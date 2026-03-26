@@ -203,8 +203,10 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    // Store actual viewport height for scroll clamping
-    app.preview_viewport_height = inner.height as usize;
+    // Store actual viewport height and clamp preview scroll for resize safety
+    let pv_height = inner.height as usize;
+    app.preview_viewport_height = pv_height;
+    app.preview_mut().clamp_scroll(pv_height);
 
     let preview = app.preview();
 

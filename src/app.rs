@@ -91,6 +91,14 @@ impl PreviewCache {
         let max = self.total_lines.saturating_sub(viewport_height);
         self.scroll = (self.scroll + lines).min(max);
     }
+
+    /// Clamp scroll to valid range for current viewport height.
+    pub fn clamp_scroll(&mut self, viewport_height: usize) {
+        let max = self.total_lines.saturating_sub(viewport_height);
+        if self.scroll > max {
+            self.scroll = max;
+        }
+    }
 }
 
 pub struct App {
@@ -155,6 +163,10 @@ impl App {
 
     pub fn preview(&self) -> &PreviewCache {
         &self.preview
+    }
+
+    pub fn preview_mut(&mut self) -> &mut PreviewCache {
+        &mut self.preview
     }
 
     // --- Invariant-preserving mutations ---
